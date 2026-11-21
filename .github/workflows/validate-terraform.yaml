@@ -42,6 +42,20 @@ jobs:
           restore-keys: |
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Create dummy OpenStack configuration
+        working-directory: terraform
+        run: |
+          cat > clouds.yml <<'EOF'
+          clouds:
+            selectel:
+              auth:
+                auth_url: https://example.invalid/v3
+                username: ci-validation
+                password: ci-validation
+                user_domain_name: ci-validation
+              region_name: ci-validation
+          EOF
+      
       - name: Check formatting
         run: terraform fmt -check -recursive
 
