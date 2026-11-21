@@ -52,8 +52,12 @@ jobs:
                 auth_url: https://example.invalid/v3
                 username: ci-validation
                 password: ci-validation
+                project_id: "000000"
                 user_domain_name: ci-validation
               region_name: ci-validation
+              interface: public
+              identity_api_version: 3
+              auth_type: password
           EOF
       
       - name: Check formatting
