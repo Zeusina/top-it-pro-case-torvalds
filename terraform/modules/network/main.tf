@@ -11,6 +11,6 @@ resource "openstack_networking_subnet_v2" "this" {
 
   ip_version = 4
 
-  enable_dhcp = false
+  enable_dhcp = true
 
 }
