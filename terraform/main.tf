@@ -33,9 +33,9 @@ data "openstack_compute_flavor_v2" "shared_router" { # Shared сервер с 4 
   name = "PRC20.4-8192"
 }
 
-module "app_1" {
+module "app1" {
   source     = "./modules/server"
-  name       = "app-1"
+  name       = "app1"
   image_name = "Ubuntu 26.04 LTS 64-bit"
   zone       = "ru-3b"
   networks = {
@@ -47,9 +47,9 @@ module "app_1" {
   flavor_id = data.openstack_compute_flavor_v2.shared_server.id
 }
 
-module "app_2" {
+module "app2" {
   source     = "./modules/server"
-  name       = "app-2"
+  name       = "app2"
   image_name = "Ubuntu 26.04 LTS 64-bit"
   zone       = "ru-3b"
   networks = {
@@ -75,9 +75,9 @@ module "bastion" {
   flavor_id = data.openstack_compute_flavor_v2.shared_server.id
 }
 
-module "router" {
+module "ugw" {
   source     = "./modules/server"
-  name       = "router"
+  name       = "ugw"
   image_name = "Ubuntu 26.04 LTS 64-bit" # TODO: Поменять образ на UserGate NGFW
   zone       = "ru-3b"
 
