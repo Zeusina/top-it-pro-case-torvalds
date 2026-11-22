@@ -13,15 +13,7 @@ variable "zone" {
 variable "key_pair" {
   type        = string
   description = "Имя существующей SSH-ключевой пары"
-  default = null
-}
-
-variable "network_id" {
-  type = string
-}
-
-variable "subnet_id" {
-  type = string
+  default     = null
 }
 
 variable "ip_address" {
@@ -31,17 +23,46 @@ variable "ip_address" {
 }
 
 variable "flavor_id" {
-  type = string
+  type        = string
   description = "Server flavour Id"
 }
 
 variable "tags" { # Делаем сервер прерываемым
-  type = list(string)
-  default = [ "preemptible" ]
+  type    = list(string)
+  default = ["preemptible"]
 }
 
 variable "disk_size" { # Для shared серверов нужен сетевой диск
-  type = number
-  default = 20
+  type        = number
+  default     = 20
   description = "Size of server's network drive"
+}
+
+variable "default_gateway_ip" {
+  description = "IP of the interface used for the default route"
+  type        = string
+  default     = null
+}
+
+variable "networks" {
+  type = map(object({
+    # Ожидаем либо port id либо network, subnet id
+    type       = optional(string, "managed")
+    port_id    = optional(string)
+    network_id = optional(string)
+    subnet_id  = optional(string)
+    fixed_ip   = optional(string)
+
+    port_security_enabled = optional(bool)
+    allowed_ips           = optional(list(string), [])
+    security_group_ids    = optional(list(string))
+  }))
+
+  validation {
+    condition = alltrue([
+      for _, net in var.networks :
+      contains(["existing", "managed"], net.type)
+    ])
+    error_message = "Specify network type existing/managed"
+  }
 }
