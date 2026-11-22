@@ -41,3 +41,34 @@ resource "selectel_vpc_public_port_v1" "router_wan" { # Создаем внеш�
     openstack_networking_secgroup_v2.router_wan.id
   ]
 }
+
+module "router_flavor" {
+  source = "./modules/flavor"
+  name = "router-flavor"
+  vcpus = 4
+  ram = 8192
+}
+
+data "openstack_compute_flavor_v2" "shared" { # Shared сервер с 2 ядра и 2гб и 20% гарантированного использования CPU
+  name = "PRC20.2-2048"
+}
+
+module "app_1" {
+  source = "./modules/server"
+  name = "app-1"
+  image_name = "Ubuntu 26.04 LTS 64-bit"
+  zone = "ru-3b"
+  network_id = module.dmz.network_id
+  subnet_id = module.dmz.subnet_id
+  flavor_id = data.openstack_compute_flavor_v2.shared.id
+}
+
+module "app_2" {
+  source = "./modules/server"
+  name = "app-2"
+  image_name = "Ubuntu 26.04 LTS 64-bit"
+  zone = "ru-3b"
+  network_id = module.dmz.network_id
+  subnet_id = module.dmz.subnet_id
+  flavor_id = data.openstack_compute_flavor_v2.shared.id
+}
