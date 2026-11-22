@@ -1,0 +1,41 @@
+hostname: app1
+package_update: true
+packages: [nginx, git, curl, golang-go]
+
+write_files:
+  - path: /etc/nginx/conf.d/lab.conf
+    content: |
+      log_format lab_json escape=json '{"time":"$time_iso8601","remote":"$remote_addr",'
+        '"xff":"$http_x_forwarded_for","method":"$request_method","uri":"$request_uri",'
+        '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
+      server {
+        listen 80 default_server;
+        access_log /var/log/nginx/lab_access.json lab_json;
+        location / {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+        }
+      }
+
+  - path: /etc/systemd/system/linuxdash.service
+    content: |
+      [Unit]
+      Description=Linux-dash
+      After=network.target
+      [Service]
+      WorkingDirectory=/opt/linux-dash/app/server
+      ExecStart=/opt/linux-dash/app/server/linux-dash-server -port 8080
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - for i in $(seq 1 30); do curl -fsS -m 5 https://github.com >/dev/null && break; sleep 10; done
+  - git clone https://github.com/tariqbuilds/linux-dash /opt/linux-dash
+  - git -C /opt/linux-dash checkout 186a802ea76e8bfcab7e8e7ebc533b74f80306fc
+  - cd /opt/linux-dash/app/server && go build -o linux-dash-server index.go
+  - rm -f /etc/nginx/sites-enabled/default
+  - systemctl daemon-reload
+  - systemctl enable --now linuxdash
+  - systemctl restart nginx
