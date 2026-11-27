@@ -1,8 +1,15 @@
+#cloud-config
 hostname: app1
+ssh_pwauth: false
 package_update: true
 packages: [nginx, git, curl, golang-go]
 
 write_files:
+  - path: /etc/ssh/sshd_config.d/99-disable-password.conf
+    content: |
+      PasswordAuthentication no
+      ChallengeResponseAuthentication no
+
   - path: /etc/nginx/conf.d/lab.conf
     content: |
       log_format lab_json escape=json '{"time":"$time_iso8601","remote":"$remote_addr",'
@@ -26,14 +33,18 @@ write_files:
       [Service]
       WorkingDirectory=/opt/linux-dash/app/server
       ExecStart=/opt/linux-dash/app/server/linux-dash-server -port 8080
+      StandardOutput=append:/var/log/app1/linuxdash.log
+      StandardError=append:/var/log/app1/linuxdash.log
       Restart=always
       [Install]
       WantedBy=multi-user.target
 
 runcmd:
+  - mkdir -p /var/log/app1
+  - systemctl reload ssh || systemctl reload sshd
   - for i in $(seq 1 30); do curl -fsS -m 5 https://github.com >/dev/null && break; sleep 10; done
   - git clone https://github.com/tariqbuilds/linux-dash /opt/linux-dash
-  - git -C /opt/linux-dash checkout 186a802ea76e8bfcab7e8e7ebc533b74f80306fc
+  - git -C /opt/linux-dash checkout <ТВОЙ_ПОЛНЫЙ_ХЭШ>
   - cd /opt/linux-dash/app/server && go build -o linux-dash-server index.go
   - rm -f /etc/nginx/sites-enabled/default
   - systemctl daemon-reload
