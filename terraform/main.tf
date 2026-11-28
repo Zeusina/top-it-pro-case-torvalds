@@ -47,7 +47,7 @@ module "compute" {
         network_id  = module.network[name].network_id
         subnet_id   = module.network[name].subnet_id
         allowed_ips = network.gateway ? [module.network[name].subnet_cidr] : []
-        fixed_ip    = network.gateway ? module.network[name].subnet_gateway_ip : null
+        fixed_ip    = network.gateway ? module.network[name].subnet_gateway_ip : network.fixed_ip
       }
     },
     each.value.wan ? {
