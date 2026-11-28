@@ -26,7 +26,25 @@ write_files:
       AllowUsers ops
       LogLevel VERBOSE
 
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+
+  - path: /etc/systemd/journald.conf.d/99-lab.conf
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=200M
+      MaxRetentionSec=7day
+
 runcmd:
+  - systemctl restart systemd-journald
   - systemctl restart ssh
 
   - >
@@ -36,7 +54,8 @@ runcmd:
     done
 
   - systemctl enable --now docker
+  - systemctl restart docker
   - usermod -aG docker ops
 
   - docker rm -f whoami || true
-  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0
+  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0 --verbose

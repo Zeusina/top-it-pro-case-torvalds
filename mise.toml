@@ -1,3 +1,15 @@
 [tools]
 terraform = "latest"
 
+[tasks.terraform-apply-test]
+dir = "{{ config_root }}/terraform"
+run = "terraform apply -var-file=environments/test.tfvars"
+
+[tasks.terraform-destroy-test]
+dir = "{{ config_root }}/terraform"
+run = "terraform destroy -var-file=environments/test.tfvars"
+
+[tasks.terraform-plan-test]
+dir = "{{ config_root }}/terraform"
+run = "terraform plan -var-file=environments/test.tfvars"
+

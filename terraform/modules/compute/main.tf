@@ -1,7 +1,7 @@
 data "openstack_images_image_v2" "this" { # Image
   name        = var.image_name
   most_recent = true
-  visibility  = "public"
+  visibility  = var.image_visibility
 }
 
 resource "openstack_blockstorage_volume_v3" "this" {
