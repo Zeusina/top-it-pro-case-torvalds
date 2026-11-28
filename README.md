@@ -1,5 +1,23 @@
 # Решение кейса №23 от команды "Торвальдс"
 
+### Terraform: тестовое окружение
+
+Из каталога `terraform/`:
+
+```bash
+terraform init
+terraform workspace select test
+terraform plan -var-file=environments/test/main.tfvars
+terraform apply -var-file=environments/test/main.tfvars
+```
+
+При первом запуске вместо `terraform workspace select test` выполните
+`terraform workspace new test`. Workspace хранит отдельный state, но не
+выбирает `.tfvars` автоматически.
+
+Новый workspace имеет пустой state. Если ресурсы уже существуют, перед
+применением потребуется миграция state и адресов модулей; иначе Terraform
+может предложить создать ресурсы повторно.
 
 ### Проверка стенда (smoke-тесты) /tests/check.sh
 

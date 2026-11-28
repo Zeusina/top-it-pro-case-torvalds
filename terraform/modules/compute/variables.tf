@@ -6,6 +6,16 @@ variable "image_name" {
   type = string
 }
 
+variable "image_visibility" {
+  type    = string
+  default = "public"
+
+  validation {
+    condition     = contains(["public", "private", "community", "shared"], var.image_visibility)
+    error_message = "Image visibility must be public, private, community, or shared."
+  }
+}
+
 variable "zone" {
   type = string
 }
