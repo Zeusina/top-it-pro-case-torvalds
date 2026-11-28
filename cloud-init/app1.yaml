@@ -1,9 +1,15 @@
 #cloud-config
 hostname: app1
+ssh_pwauth: false
 package_update: true
 packages: [nginx, git, curl, golang-go]
 
 write_files:
+  - path: /etc/ssh/sshd_config.d/01-disable-password.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+
   - path: /etc/nginx/conf.d/lab.conf
     content: |
       log_format lab_json escape=json '{"time":"$time_iso8601","remote":"$remote_addr",'
@@ -64,7 +70,7 @@ runcmd:
   - for i in $(seq 1 30); do curl -fsS -m 5 https://github.com >/dev/null && break; sleep 10; done
   - git clone https://github.com/tariqbuilds/linux-dash /opt/linux-dash
   - git -C /opt/linux-dash checkout 186a802ea76e8bfcab7e8e7ebc533b74f80306fc
-  - cd /opt/linux-dash/app/server && go build -o linux-dash-server index.go
+  - cd /opt/linux-dash/app/server && HOME=/root GOCACHE=/root/.cache/go-build go build -o linux-dash-server index.go
   - rm -f /etc/nginx/sites-enabled/default
   - systemctl daemon-reload
   - systemctl enable --now linuxdash
