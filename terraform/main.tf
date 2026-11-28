@@ -1,110 +1,53 @@
-module "mgmt" { # Сеть для зоны MGMT через модуль
-  source = "./modules/network"
+module "network" {
+  for_each = var.networks
+  source   = "./modules/network"
 
-  name = "mgmt"
-  cidr = "10.32.0.0/24"
-}
-
-module "dmz" { # Сеть для зоны DMZ через модуль
-  source = "./modules/network"
-  name   = "dmz"
-  cidr   = "10.32.1.0/24"
+  name = each.key
+  cidr = each.value.cidr
 }
 
 data "openstack_networking_secgroup_v2" "default" {
-  name = "default"
+  name = var.wan.security_group
 }
 
-resource "selectel_vpc_public_port_v1" "router_wan" { # Создаем внешний ip напрямую, так как он один
+resource "selectel_vpc_public_port_v1" "router_wan" {
   project_id  = local.cloud.auth.project_id
   region      = local.cloud.region_name
-  description = "Wan port for router"
+  description = var.wan.description
 
-  security_group_ids = [
-    data.openstack_networking_secgroup_v2.default.id
-  ]
+  security_group_ids = [data.openstack_networking_secgroup_v2.default.id]
 }
 
-data "openstack_compute_flavor_v2" "shared_server" { # Shared сервер с 2 ядра и 2гб и 20% гарантированного использования CPU
-  name = "PRC20.2-2048"
+data "openstack_compute_flavor_v2" "vm" {
+  for_each = var.vms
+  name     = each.value.flavor
 }
 
-data "openstack_compute_flavor_v2" "shared_router" { # Shared сервер с 4 ядра и 8гб и 20% гарантированного использования CPU - конфигурация для маршрутизатора
-  name = "PRC20.4-8192"
-}
+module "compute" {
+  for_each = var.vms
+  source   = "./modules/compute"
 
-module "app1" {
-  source     = "./modules/server"
-  name       = "app1"
-  image_name = "Ubuntu 26.04 LTS 64-bit"
-  zone       = "ru-3b"
-  networks = {
-    dmz = {
-      network_id = module.dmz.network_id
-      subnet_id  = module.dmz.subnet_id
-    }
-  }
-  flavor_id = data.openstack_compute_flavor_v2.shared_server.id
-}
+  name               = each.key
+  image_name         = each.value.image_name
+  zone               = each.value.zone
+  flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
+  default_gateway_ip = each.value.wan ? selectel_vpc_public_port_v1.router_wan.ip_address : null
 
-module "app2" {
-  source     = "./modules/server"
-  name       = "app2"
-  image_name = "Ubuntu 26.04 LTS 64-bit"
-  zone       = "ru-3b"
-  networks = {
-    dmz = {
-      network_id = module.dmz.network_id
-      subnet_id  = module.dmz.subnet_id
-    }
-  }
-  flavor_id = data.openstack_compute_flavor_v2.shared_server.id
-}
-
-module "bastion" {
-  source     = "./modules/server"
-  name       = "bastion"
-  image_name = "Ubuntu 26.04 LTS 64-bit"
-  zone       = "ru-3b"
-  networks = {
-    mgmt = {
-      network_id = module.mgmt.network_id
-      subnet_id  = module.mgmt.subnet_id
-    }
-  }
-  flavor_id = data.openstack_compute_flavor_v2.shared_server.id
-}
-
-module "ugw" {
-  source     = "./modules/server"
-  name       = "ugw"
-  image_name = "Ubuntu 26.04 LTS 64-bit" # TODO: Поменять образ на UserGate NGFW
-  zone       = "ru-3b"
-
-  default_gateway_ip = selectel_vpc_public_port_v1.router_wan.ip_address
-
-  networks = {
-    mgmt = {
-      network_id = module.mgmt.network_id
-      subnet_id  = module.mgmt.subnet_id
-      allowed_ips = [
-        module.mgmt.subnet_cidr
-      ]
-      fixed_ip = module.mgmt.subnet_gateway_ip
-    }
-    dmz = {
-      network_id = module.dmz.network_id
-      subnet_id  = module.dmz.subnet_id
-      allowed_ips = [
-        module.dmz.subnet_cidr
-      ]
-      fixed_ip = module.dmz.subnet_gateway_ip
-    }
-    wan = {
-      type       = "existing"
-      port_id    = selectel_vpc_public_port_v1.router_wan.id
-      network_id = selectel_vpc_public_port_v1.router_wan.network_id
-    }
-  }
-  flavor_id = data.openstack_compute_flavor_v2.shared_router.id
+  networks = merge(
+    {
+      for name, network in each.value.networks : name => {
+        network_id  = module.network[name].network_id
+        subnet_id   = module.network[name].subnet_id
+        allowed_ips = network.gateway ? [module.network[name].subnet_cidr] : []
+        fixed_ip    = network.gateway ? module.network[name].subnet_gateway_ip : null
+      }
+    },
+    each.value.wan ? {
+      wan = {
+        type       = "existing"
+        port_id    = selectel_vpc_public_port_v1.router_wan.id
+        network_id = selectel_vpc_public_port_v1.router_wan.network_id
+      }
+    } : {}
+  )
 }
