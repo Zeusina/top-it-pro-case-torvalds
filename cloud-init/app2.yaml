@@ -11,7 +11,7 @@ users:
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDzFMeePuPw6DEtlCw4TLPImyiuygm7ZU2oqGlzwNfLV roman@itmo
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAjPUvuL8QfVkrewG4pUfkdt592rHygjvzhXGrKIsXlh zeusina@zeusina-sh
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDgoLtkFJl7LNHnvuwHMMqkCbxvrcN+RohGz5W+QRdEU sergey@itmo
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHXUtMK20jJDfFfcR2LGPF9mFpBa3eDFNTSvyUpCg91K Михаил@DESKTOP-4MGA435
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHXUtMK20jJDfFfcR2LGPF9mFpBa3eDFNTSvyUpCg91K miklpod@torvalds
 
 package_update: true
 packages:
