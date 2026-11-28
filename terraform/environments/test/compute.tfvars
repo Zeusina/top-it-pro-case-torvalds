@@ -15,7 +15,7 @@ vms = {
     image_name = "Ubuntu 26.04 LTS 64-bit"
     zone       = "ru-3b"
     flavor     = "PRC20.2-2048"
-    networks   = { mgmt = { fixed_ip = "10.10.30.11" } }
+    networks   = { mgmt = { fixed_ip = "10.10.30.10" } }
   }
   ugw = {
     image_name       = "ngfw-sys"
