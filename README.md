@@ -7,8 +7,8 @@
 ```bash
 terraform init
 terraform workspace select test
-terraform plan -var-file=environments/test/main.tfvars
-terraform apply -var-file=environments/test/main.tfvars
+terraform plan -var-file=environments/test.tfvars
+terraform apply -var-file=environments/test.tfvars
 ```
 
 При первом запуске вместо `terraform workspace select test` выполните
@@ -18,6 +18,9 @@ terraform apply -var-file=environments/test/main.tfvars
 Новый workspace имеет пустой state. Если ресурсы уже существуют, перед
 применением потребуется миграция state и адресов модулей; иначе Terraform
 может предложить создать ресурсы повторно.
+
+Публичные SSH-ключи можно положить в `keys/` с расширением `.pub`.
+Каталог игнорируется Git; при отсутствии ключей список будет пустым и в cloud init они не запишутся.
 
 ### Проверка стенда (smoke-тесты) /tests/check.sh
 

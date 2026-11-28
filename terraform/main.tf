@@ -1,3 +1,10 @@
+locals {
+  ssh_public_keys = [
+    for name in sort(tolist(fileset("${path.root}/../keys", "*.pub"))) :
+    trimspace(file("${path.root}/../keys/${name}"))
+  ]
+}
+
 module "network" {
   for_each = var.networks
   source   = "./modules/network"
