@@ -27,10 +27,11 @@ vms = {
     networks   = { mgmt = {} }
   }
   ugw = {
-    image_name = "Ubuntu 26.04 LTS 64-bit" # TODO: Поменять образ на UserGate NGFW
-    zone       = "ru-3b"
-    flavor     = "PRC20.4-8192"
-    wan        = true
+    image_name       = "ngfw-sys"
+    image_visibility = "shared"
+    zone             = "ru-3b"
+    flavor           = "PRC20.4-8192"
+    wan              = true
     networks = {
       mgmt = { gateway = true }
       dmz  = { gateway = true }

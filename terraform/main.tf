@@ -29,6 +29,7 @@ module "compute" {
 
   name               = each.key
   image_name         = each.value.image_name
+  image_visibility   = each.value.image_visibility
   zone               = each.value.zone
   flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
   default_gateway_ip = each.value.wan ? selectel_vpc_public_port_v1.router_wan.ip_address : null

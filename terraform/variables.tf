@@ -13,10 +13,11 @@ variable "wan" {
 
 variable "vms" {
   type = map(object({
-    image_name = string
-    zone       = string
-    flavor     = string
-    wan        = optional(bool, false)
+    image_name       = string
+    image_visibility = optional(string, "public")
+    zone             = string
+    flavor           = string
+    wan              = optional(bool, false)
     networks = map(object({
       gateway = optional(bool, false)
     }))
