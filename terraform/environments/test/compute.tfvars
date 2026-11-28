@@ -1,30 +1,21 @@
-networks = {
-  mgmt = { cidr = "10.32.0.0/24" }
-  dmz  = { cidr = "10.32.1.0/24" }
-}
-
-wan = {
-  description    = "Wan port for router"
-  security_group = "default"
-}
 vms = {
   app1 = {
     image_name = "Ubuntu 26.04 LTS 64-bit"
     zone       = "ru-3b"
     flavor     = "PRC20.2-2048"
-    networks   = { dmz = {} }
+    networks   = { dmz = { fixed_ip = "10.10.20.11" } }
   }
   app2 = {
     image_name = "Ubuntu 26.04 LTS 64-bit"
     zone       = "ru-3b"
     flavor     = "PRC20.2-2048"
-    networks   = { dmz = {} }
+    networks   = { dmz = { fixed_ip = "10.10.20.12" } }
   }
   bastion = {
     image_name = "Ubuntu 26.04 LTS 64-bit"
     zone       = "ru-3b"
     flavor     = "PRC20.2-2048"
-    networks   = { mgmt = {} }
+    networks   = { mgmt = { fixed_ip = "10.10.30.11" } }
   }
   ugw = {
     image_name       = "ngfw-sys"

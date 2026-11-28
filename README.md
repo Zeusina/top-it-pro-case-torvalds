@@ -7,8 +7,8 @@
 ```bash
 terraform init
 terraform workspace select test
-terraform plan -var-file=environments/test.tfvars
-terraform apply -var-file=environments/test.tfvars
+terraform plan -var-file=environments/test/networks.tfvars -var-file=environments/test/compute.tfvars
+terraform apply -var-file=environments/test/networks.tfvars -var-file=environments/test/compute.tfvars
 ```
 
 При первом запуске вместо `terraform workspace select test` выполните
