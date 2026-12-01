@@ -1,0 +1,32 @@
+#utm-config
+password ${admin_password}
+set network interface adapter port0 \
+  ip-addresses [ ${dmz_ip}/${dmz_prefix} ] \
+  enabled on \
+  zone "DMZ"
+set network interface adapter port1 \
+  ip-addresses [ ${mgmt_ip}/${mgmt_prefix} ] \
+  enabled on \
+  zone "Management"
+set network interface adapter port2 \
+  iface-mode dhcp \
+  enabled on \
+  zone "Untrusted"
+set network zone Management enabled-services + [ "Administrative Console" "CLI over SSH" PING ]
+%{ if allow_wan_admin ~}
+set network zone Untrusted enabled-services + [ "Administrative Console" "CLI over SSH" PING ]
+%{ endif ~}
+create network-policy firewall \
+  position 1 \
+  upl-rule ALLOW \
+  src.zone = DMZ \
+  dst.zone = Untrusted \
+  enabled(true) \
+  name("Allow DMZ to WAN")
+create network-policy firewall \
+  position 2 \
+  upl-rule ALLOW \
+  src.zone = Management \
+  dst.zone = Untrusted \
+  enabled(true) \
+  name("Allow MGMT to WAN")

@@ -54,6 +54,19 @@ variable "default_gateway_ip" {
   default     = null
 }
 
+variable "user_data" {
+  description = "Cloud-init user_data content for the VM"
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "config_drive" {
+  description = "Enable OpenStack config drive (required for UserGate cloud-init)"
+  type        = bool
+  default     = true
+}
+
 variable "networks" {
   type = map(object({
     # Ожидаем либо port id либо network, subnet id
