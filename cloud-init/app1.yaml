@@ -2,7 +2,7 @@
 hostname: app1
 ssh_pwauth: false
 package_update: true
-packages: [nginx, git, curl, golang-go]
+packages: [nginx, git, curl, golang-go, rsyslog, prometheus-node-exporter, prometheus-nginx-exporter]
 
 write_files:
   - path: /etc/ssh/sshd_config.d/01-disable-password.conf
@@ -17,7 +17,7 @@ write_files:
         '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
       server {
         listen 80 default_server;
-        access_log /var/log/nginx/lab_access.json lab_json;
+        access_log /var/log/nginx/lab_access.log lab_json;
         error_log /var/log/nginx/lab_error.log warn;
         location / {
           proxy_pass http://127.0.0.1:8080;
@@ -27,9 +27,24 @@ write_files:
         }
       }
 
+  - path: /etc/nginx/conf.d/metrics.conf
+    content: |
+      server {
+        listen 127.0.0.1:8082;
+        location /stub_status {
+          stub_status;
+          allow  127.0.0.1;
+          deny all;
+        }  
+      }
+
+  - path: /etc/default/prometheus-nginx-exporter
+    content: |
+      ARGS="-nginx.scrape-uri=http://127.0.0.1:8081/stub_status"
+
   - path: /etc/logrotate.d/nginx-lab
     content: |
-      /var/log/nginx/lab_access.json /var/log/nginx/lab_error.log {
+      /var/log/nginx/lab_access.log /var/log/nginx/lab_error.log {
         daily
         rotate 7
         missingok
@@ -65,8 +80,27 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  - path: /etc/rsyslog.d/30-app1-forward.conf
+    content: |
+      module(load="imfile" PollingInterval="5")
+
+      input(type="imfile"
+            File="/var/log/nginx/lab_access.log"
+            Tag="app1-nginx-access"
+            Severity="info"
+            Facility="local6")
+
+      input(type="imfile"
+            File="/var/log/nginx/lab_error.log"
+            Tag="app1-nginx-error:"
+            Severity="warn"
+            Facility="local6")
+
+      *.* @10.10.30.20:514
+
 runcmd:
   - systemctl restart systemd-journald
+  - systemctl restart ssh || systemctl restart sshd
   - for i in $(seq 1 30); do curl -fsS -m 5 https://github.com >/dev/null && break; sleep 10; done
   - git clone https://github.com/tariqbuilds/linux-dash /opt/linux-dash
   - git -C /opt/linux-dash checkout 186a802ea76e8bfcab7e8e7ebc533b74f80306fc
@@ -74,4 +108,7 @@ runcmd:
   - rm -f /etc/nginx/sites-enabled/default
   - systemctl daemon-reload
   - systemctl enable --now linuxdash
+  - systemctl enable --now prometheus-node-exporter
+  - systemctl enable --now prometheus-nginx-exporter
   - systemctl restart nginx
+  - systemctl restart rsyslog
