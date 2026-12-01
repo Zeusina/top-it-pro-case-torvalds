@@ -1,6 +1,17 @@
 #cloud-config
 hostname: app1
 ssh_pwauth: false
+
+users:
+  - name: ops
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys:
+%{ for key in ssh_public_keys ~}
+      - %{key}
+%{ endfor ~}
+
 package_update: true
 packages: [nginx, git, curl, golang-go, rsyslog, prometheus-node-exporter, prometheus-nginx-exporter]
 
@@ -96,7 +107,7 @@ write_files:
             Severity="warn"
             Facility="local6")
 
-      *.* @10.10.30.20:514
+      *.* @${siem_ip}:514
 
 runcmd:
   - systemctl restart systemd-journald
