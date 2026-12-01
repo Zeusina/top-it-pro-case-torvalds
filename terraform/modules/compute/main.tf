@@ -59,6 +59,8 @@ resource "openstack_compute_instance_v2" "this" { # Server
   key_pair          = var.key_pair
   availability_zone = var.zone
   tags              = var.tags
+  config_drive      = var.config_drive
+  user_data         = var.user_data
   metadata = var.default_gateway_ip != null ? {
     x_sel_server_default_addr = jsonencode({
       ipv4 = var.default_gateway_ip

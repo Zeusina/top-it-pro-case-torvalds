@@ -2,13 +2,22 @@
 
 ### Terraform: тестовое окружение
 
+Перед первым запуском подготовьте локальные секреты (они добавлены в `terraform/.gitignore` и не попадают в Git):
+
+1. Авторизация в Selectel: положите `clouds.yml` в `terraform/clouds.yml` или `~/.config/openstack/clouds.yml`.
+2. Пароль администратора UserGate NGFW (`Admin`): скопируйте шаблон и впишите свой пароль:
+   ```bash
+   cp terraform/secrets.auto.tfvars.example terraform/secrets.auto.tfvars
+   ```
+   *(Альтернативно можно передать пароль через переменную окружения `TF_VAR_ugw_admin_password` или ввести вручную по запросу Terraform.)*
+
 Из каталога `terraform/`:
 
 ```bash
 terraform init
 terraform workspace select test
-terraform plan -var-file=environments/test/main.tfvars
-terraform apply -var-file=environments/test/main.tfvars
+terraform plan -var-file=environments/test.tfvars
+terraform apply -var-file=environments/test.tfvars
 ```
 
 При первом запуске вместо `terraform workspace select test` выполните

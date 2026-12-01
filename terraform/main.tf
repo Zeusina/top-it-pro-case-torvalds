@@ -23,6 +23,17 @@ data "openstack_compute_flavor_v2" "vm" {
   name     = each.value.flavor
 }
 
+locals {
+  ugw_user_data = templatefile("${path.module}/../cloud-init/ugw.yaml", {
+    admin_password  = var.ugw_admin_password
+    allow_wan_admin = var.ugw_allow_wan_admin
+    dmz_ip          = module.network["dmz"].subnet_gateway_ip
+    dmz_prefix      = split("/", var.networks["dmz"].cidr)[1]
+    mgmt_ip         = module.network["mgmt"].subnet_gateway_ip
+    mgmt_prefix     = split("/", var.networks["mgmt"].cidr)[1]
+  })
+}
+
 module "compute" {
   for_each = var.vms
   source   = "./modules/compute"
@@ -33,6 +44,10 @@ module "compute" {
   zone               = each.value.zone
   flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
   default_gateway_ip = each.value.wan ? selectel_vpc_public_port_v1.router_wan.ip_address : null
+  config_drive       = true
+  user_data = each.key == "ugw" ? local.ugw_user_data : (
+    each.value.user_data_file != null ? file("${path.module}/../${each.value.user_data_file}") : null
+  )
 
   networks = merge(
     {
