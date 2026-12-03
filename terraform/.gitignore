@@ -1,3 +1,5 @@
 clouds.yml
 .terraform
 *.tfstate*
+*.secret.tfvars
+secrets.auto.tfvars
