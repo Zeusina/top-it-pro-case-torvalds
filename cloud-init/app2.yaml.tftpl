@@ -1,0 +1,37 @@
+#cloud-config
+hostname: ${jsonencode(hostname)}
+
+users:
+  - name: ops
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
+
+package_update: true
+packages:
+  - docker.io
+  - curl
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-lab.conf
+    content: |
+      PasswordAuthentication no
+      PermitRootLogin no
+      AllowUsers ops
+      LogLevel VERBOSE
+
+runcmd:
+  - systemctl restart ssh
+
+  - >
+    for i in $(seq 1 30); do
+      curl -sS -m 5 -o /dev/null https://registry-1.docker.io/v2/ && break
+      sleep 10
+    done
+
+  - systemctl enable --now docker
+  - usermod -aG docker ops
+
+  - docker rm -f whoami || true
+  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0

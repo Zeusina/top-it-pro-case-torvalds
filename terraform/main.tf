@@ -3,6 +3,11 @@ locals {
     for name in sort(tolist(fileset("${path.root}/../keys", "*.pub"))) :
     trimspace(file("${path.root}/../keys/${name}"))
   ]
+  ugw_init = merge(var.ugw_init, {
+    wan_ip      = selectel_vpc_public_port_v1.router_wan.ip_address
+    wan_prefix  = split("/", selectel_vpc_public_port_v1.router_wan.subnet)[1]
+    wan_gateway = selectel_vpc_public_port_v1.router_wan.gateway
+  })
 }
 
 module "network" {
@@ -31,8 +36,10 @@ data "openstack_compute_flavor_v2" "vm" {
 }
 
 module "compute" {
-  for_each = var.vms
+  for_each = { for name, vm in var.vms : name => vm if name != "ugw" }
   source   = "./modules/compute"
+
+  depends_on = [terraform_data.ugw_bootstrap]
 
   name               = each.key
   image_name         = each.value.image_name
@@ -40,14 +47,25 @@ module "compute" {
   zone               = each.value.zone
   flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
   default_gateway_ip = each.value.wan ? selectel_vpc_public_port_v1.router_wan.ip_address : null
+  network_order      = each.value.network_order
+  user_data = each.value.user_data_template == null ? each.value.user_data : templatefile(
+    each.value.user_data_template.path,
+    merge(
+      each.value.user_data_template.vars,
+      { ssh_public_keys = local.ssh_public_keys },
+      each.value.user_data_template.app_ips != null ? { app_ips = each.value.user_data_template.app_ips } : {},
+      each.key == "ugw" ? local.ugw_init : {}
+    )
+  )
 
   networks = merge(
     {
       for name, network in each.value.networks : name => {
         network_id  = module.network[name].network_id
         subnet_id   = module.network[name].subnet_id
-        allowed_ips = network.gateway ? [module.network[name].subnet_cidr] : []
+        allowed_ips = network.gateway ? ["0.0.0.0/0"] : []
         fixed_ip    = network.gateway ? module.network[name].subnet_gateway_ip : network.fixed_ip
+        mac_address = network.mac_address
       }
     },
     each.value.wan ? {
@@ -58,4 +76,78 @@ module "compute" {
       }
     } : {}
   )
+}
+
+moved {
+  from = module.compute["ugw"]
+  to   = module.ugw["ugw"]
+}
+
+module "ugw" {
+  for_each = { for name, vm in var.vms : name => vm if name == "ugw" }
+  source   = "./modules/compute"
+
+  name               = each.key
+  image_name         = each.value.image_name
+  image_visibility   = each.value.image_visibility
+  zone               = each.value.zone
+  flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
+  default_gateway_ip = selectel_vpc_public_port_v1.router_wan.ip_address
+  network_order      = each.value.network_order
+  user_data = each.value.user_data_template == null ? each.value.user_data : templatefile(
+    each.value.user_data_template.path,
+    merge(each.value.user_data_template.vars, { ssh_public_keys = local.ssh_public_keys }, local.ugw_init)
+  )
+
+  networks = merge(
+    {
+      for name, network in each.value.networks : name => {
+        network_id  = module.network[name].network_id
+        subnet_id   = module.network[name].subnet_id
+        allowed_ips = network.gateway ? ["0.0.0.0/0"] : []
+        fixed_ip    = network.gateway ? module.network[name].subnet_gateway_ip : network.fixed_ip
+        mac_address = network.mac_address
+      }
+    },
+    {
+      wan = {
+        type       = "existing"
+        port_id    = selectel_vpc_public_port_v1.router_wan.id
+        network_id = selectel_vpc_public_port_v1.router_wan.network_id
+      }
+    }
+  )
+}
+
+resource "terraform_data" "ugw_bootstrap" {
+  for_each = module.ugw
+
+  triggers_replace = [
+    each.value.server_id,
+    selectel_vpc_public_port_v1.router_wan.ip_address,
+    filesha256("${path.root}/../scripts/ugw-bootstrap.py"),
+    var.vms["app1"].networks["dmz"].fixed_ip,
+    var.vms["app2"].networks["dmz"].fixed_ip,
+    var.vms["bastion"].networks["mgmt"].fixed_ip,
+    var.vms["ugw"].networks["mgmt"].mac_address,
+    var.vms["ugw"].networks["dmz"].mac_address,
+    sha256(var.ugw_init.admin_password),
+    sha256(jsonencode(var.admin_ips)),
+    var.siem_ip,
+  ]
+
+  provisioner "local-exec" {
+    command = "python3 ../scripts/ugw-bootstrap.py"
+    environment = {
+      UGW_HOST     = selectel_vpc_public_port_v1.router_wan.ip_address
+      UGW_PASSWORD = var.ugw_init.admin_password
+      APP1_IP      = var.vms["app1"].networks["dmz"].fixed_ip
+      APP2_IP      = var.vms["app2"].networks["dmz"].fixed_ip
+      BASTION_IP   = var.vms["bastion"].networks["mgmt"].fixed_ip
+      UGW_MGMT_MAC = var.vms["ugw"].networks["mgmt"].mac_address
+      UGW_DMZ_MAC  = var.vms["ugw"].networks["dmz"].mac_address
+      ADMIN_IPS    = jsonencode(var.admin_ips)
+      SIEM_IP      = var.siem_ip
+    }
+  }
 }

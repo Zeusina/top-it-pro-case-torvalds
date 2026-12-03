@@ -29,8 +29,9 @@ locals {
 resource "openstack_networking_port_v2" "this" { # Создаем порты для тех сетей где не передан id порта
   for_each = local.managed_networks
 
-  name       = "${var.name}-${each.key}"
-  network_id = each.value.network_id
+  name        = "${var.name}-${each.key}"
+  network_id  = each.value.network_id
+  mac_address = each.value.mac_address
 
   port_security_enabled = each.value.port_security_enabled
   security_group_ids    = each.value.security_group_ids
@@ -59,20 +60,31 @@ resource "openstack_compute_instance_v2" "this" { # Server
   key_pair          = var.key_pair
   availability_zone = var.zone
   tags              = var.tags
+  user_data         = var.user_data
   metadata = var.default_gateway_ip != null ? {
     x_sel_server_default_addr = jsonencode({
       ipv4 = var.default_gateway_ip
     })
   } : {}
 
-  dynamic "network" { # Проходим по всем сетям которые переданы и используем либо созданный порт, лиюо переданный порт
-    for_each = var.networks
+  dynamic "network" { # Используем заданный порядок сетей или порядок имен по умолчанию
+    for_each = var.network_order != null ? var.network_order : keys(var.networks)
     content {
-      port = network.value.port_id != null ? (network.value.port_id) : (
-        openstack_networking_port_v2.this[network.key].id
+      port = var.networks[network.value].port_id != null ? var.networks[network.value].port_id : (
+        openstack_networking_port_v2.this[network.value].id
       )
-      uuid = network.value.network_id
-      name = network.value.type == "existing" ? "network" : null # Почему-то имя нужно передавать только на внешний ip
+      uuid = var.networks[network.value].network_id
+      name = var.networks[network.value].type == "existing" ? "network" : null # Почему-то имя нужно передавать только на внешний ip
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition = var.network_order == null ? true : (
+        length(var.network_order) == length(var.networks) &&
+        toset(var.network_order) == toset(keys(var.networks))
+      )
+      error_message = "network_order must contain every network exactly once."
     }
   }
 

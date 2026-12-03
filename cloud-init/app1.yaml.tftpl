@@ -1,6 +1,16 @@
-hostname: app1
+#cloud-config
+hostname: ${jsonencode(hostname)}
+
+users:
+  - default
+  - name: ops
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
+
 package_update: true
-packages: [nginx, git, curl, golang-go]
+packages: [nginx, git, curl, golang-go, build-essential]
 
 write_files:
   - path: /etc/nginx/conf.d/lab.conf
@@ -17,6 +27,10 @@ write_files:
           proxy_set_header X-Real-IP $remote_addr;
         }
       }
+      server {
+        listen 8082;
+        return 301 https://$host$request_uri;
+      }
 
   - path: /etc/systemd/system/linuxdash.service
     content: |
@@ -25,17 +39,21 @@ write_files:
       After=network.target
       [Service]
       WorkingDirectory=/opt/linux-dash/app/server
-      ExecStart=/opt/linux-dash/app/server/linux-dash-server -port 8080
+      ExecStart=/opt/linux-dash/app/server/linux-dash-server -listen 127.0.0.1:8080
       Restart=always
       [Install]
       WantedBy=multi-user.target
 
 runcmd:
+  - export HOME=/root
+  - export GOCACHE=/root/.cache/go-build
+  - export GOPATH=/root/go
   - for i in $(seq 1 30); do curl -fsS -m 5 https://github.com >/dev/null && break; sleep 10; done
   - git clone https://github.com/tariqbuilds/linux-dash /opt/linux-dash
   - git -C /opt/linux-dash checkout 186a802ea76e8bfcab7e8e7ebc533b74f80306fc
   - cd /opt/linux-dash/app/server && go build -o linux-dash-server index.go
   - rm -f /etc/nginx/sites-enabled/default
+  - rm -rf /root/.cache/go-build /root/go
   - systemctl daemon-reload
   - systemctl enable --now linuxdash
   - systemctl restart nginx

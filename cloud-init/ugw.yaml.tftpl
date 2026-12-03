@@ -1,0 +1,55 @@
+Content-Type: multipart/mixed; boundary="UGW-INIT"
+MIME-Version: 1.0
+
+--UGW-INIT
+Content-Type: text/utm-config; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+Content-Disposition: attachment; filename="config.txt"
+
+#utm-config
+password ${admin_password}
+
+set network zone "Trusted" \
+    enabled-services [ "HTTPS RPC" ]
+
+set network interface adapter port0 \
+    iface-mode dhcp \
+    enabled on \
+    zone "Trusted"
+
+set network interface adapter port1 \
+    iface-mode dhcp \
+    enabled on \
+    zone "Trusted"
+
+set network interface adapter port2 \
+    ip-addresses [ ${wan_ip}/${wan_prefix} ] \
+    enabled on \
+    zone "Trusted"
+
+create network gateway \
+    name "WAN" \
+    ip ${wan_gateway} \
+    default on \
+    interface port2 \
+    virtual-router default \
+    enabled on
+
+--UGW-INIT
+Content-Type: text/utm-license; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 8bit
+Content-Disposition: attachment; filename="license.txt"
+
+#utm-license
+pin_code: ${license_pin}
+reg_name: ${license_reg_name}
+email: ${license_email}
+user_name: ${license_first_name}
+last_name: ${license_last_name}
+company: ${license_company}
+country: ${license_country}
+region: ${license_region}
+
+--UGW-INIT--
