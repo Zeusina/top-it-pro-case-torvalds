@@ -3,3 +3,5 @@ clouds.yml
 *.tfstate*
 *.secret.tfvars
 secrets.auto.tfvars
+*.auto.tfvars
+*secrets*.tfvars
