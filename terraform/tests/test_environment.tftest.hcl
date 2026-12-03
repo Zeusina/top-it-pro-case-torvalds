@@ -38,7 +38,7 @@ run "cloud_init" {
     zone       = "ru-3b"
     flavor_id  = "flavor"
     networks   = {}
-    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", ssh_public_keys = ["ssh-ed25519 example key"] })
+    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", siem_ip = "10.10.30.12", ssh_public_keys = ["ssh-ed25519 example key"] })
   }
 
   assert {

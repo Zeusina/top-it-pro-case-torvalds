@@ -6,7 +6,7 @@ vms = {
     networks   = { dmz = { fixed_ip = "10.10.20.11" } }
     user_data_template = {
       path = "../cloud-init/app1.yaml.tftpl"
-      vars = { hostname = "app1" }
+      vars = { hostname = "app1", siem_ip = "10.10.30.12" }
     }
   }
   app2 = {

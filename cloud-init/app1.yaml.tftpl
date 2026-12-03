@@ -10,7 +10,7 @@ users:
     ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
 
 package_update: true
-packages: [nginx, git, curl, golang-go, build-essential]
+packages: [nginx, git, curl, golang-go, build-essential, rsyslog, prometheus-node-exporter, prometheus-nginx-exporter]
 
 write_files:
   - path: /etc/ssh/sshd_config.d/01-disable-password.conf
@@ -25,7 +25,7 @@ write_files:
         '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
       server {
         listen 80 default_server;
-        access_log /var/log/nginx/lab_access.json lab_json;
+        access_log /var/log/nginx/lab_access.log lab_json;
         error_log /var/log/nginx/lab_error.log warn;
         location / {
           proxy_pass http://127.0.0.1:8080;
@@ -38,6 +38,21 @@ write_files:
         listen 8082;
         return 301 https://$host$request_uri;
       }
+
+  - path: /etc/nginx/conf.d/metrics.conf
+    content: |
+      server {
+        listen 127.0.0.1:8083;
+        location /stub_status {
+          stub_status;
+          allow  127.0.0.1;
+          deny all;
+        }  
+      }
+
+  - path: /etc/default/prometheus-nginx-exporter
+    content: |
+      ARGS="-nginx.scrape-uri=http://127.0.0.1:8083/stub_status"
 
   - path: /etc/logrotate.d/nginx-lab
     content: |
@@ -74,6 +89,24 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  - path: /etc/rsyslog.d/30-app1-forward.conf
+    content: |
+      module(load="imfile" PollingInterval="5")
+
+      input(type="imfile"
+            File="/var/log/nginx/lab_access.json"
+            Tag="app1-nginx-access"
+            Severity="info"
+            Facility="local6")
+
+      input(type="imfile"
+            File="/var/log/nginx/lab_error.log"
+            Tag="app1-nginx-error:"
+            Severity="warn"
+            Facility="local6")
+
+      *.* @${siem_ip}:514
+
 runcmd:
   - export HOME=/root
   - export GOCACHE=/root/.cache/go-build
@@ -86,4 +119,7 @@ runcmd:
   - rm -rf /root/.cache/go-build /root/go
   - systemctl daemon-reload
   - systemctl enable --now linuxdash
+  - systemctl enable --now prometheus-node-exporter
+  - systemctl enable --now prometheus-nginx-exporter
   - systemctl restart nginx
+  - systemctl restart rsyslog
