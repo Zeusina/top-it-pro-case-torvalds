@@ -134,7 +134,7 @@ run "test_environment" {
   }
 
   assert {
-    condition     = keys(module.compute) == ["app1", "app2", "bastion"] && keys(module.ugw) == ["ugw"]
+    condition     = keys(module.compute) == ["app1", "app2", "bastion", "monitoring"] && keys(module.ugw) == ["ugw"]
     error_message = "Test VMs do not match the expected configuration."
   }
 
