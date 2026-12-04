@@ -85,6 +85,8 @@ write_files:
       [Service]
       WorkingDirectory=/opt/linux-dash/app/server
       ExecStart=/opt/linux-dash/app/server/linux-dash-server -listen 127.0.0.1:8080
+      StandardOutput=journal
+      StandardError=journal    
       Restart=always
       [Install]
       WantedBy=multi-user.target
