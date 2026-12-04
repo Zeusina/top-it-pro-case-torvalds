@@ -1,0 +1,43 @@
+#cloud-config
+hostname: ${jsonencode(hostname)}
+manage_etc_hosts: true
+
+users:
+  - name: ops
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
+
+ssh_pwauth: false
+disable_root: true
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-lab.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      PermitRootLogin no
+      PermitEmptyPasswords no
+
+      AllowUsers ops
+
+      AllowTcpForwarding local
+      AllowAgentForwarding no
+      X11Forwarding no
+      PermitTunnel no
+      GatewayPorts no
+
+      PermitOpen ${join(" ", [for ip in app_ips : "${ip}:22"])}
+
+      MaxAuthTries 3
+      LoginGraceTime 30
+      LogLevel VERBOSE
+
+runcmd:
+  - sshd -t
+  - systemctl restart ssh

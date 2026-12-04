@@ -54,14 +54,26 @@ variable "default_gateway_ip" {
   default     = null
 }
 
+variable "network_order" {
+  type    = list(string)
+  default = null
+}
+
+variable "user_data" {
+  type        = string
+  default     = null
+  description = "Cloud-init user data passed to the instance."
+}
+
 variable "networks" {
   type = map(object({
     # Ожидаем либо port id либо network, subnet id
-    type       = optional(string, "managed")
-    port_id    = optional(string)
-    network_id = optional(string)
-    subnet_id  = optional(string)
-    fixed_ip   = optional(string)
+    type        = optional(string, "managed")
+    port_id     = optional(string)
+    network_id  = optional(string)
+    subnet_id   = optional(string)
+    fixed_ip    = optional(string)
+    mac_address = optional(string)
 
     port_security_enabled = optional(bool)
     allowed_ips           = optional(list(string), [])
@@ -75,4 +87,5 @@ variable "networks" {
     ])
     error_message = "Specify network type existing/managed"
   }
+
 }

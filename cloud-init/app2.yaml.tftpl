@@ -1,17 +1,12 @@
 #cloud-config
-hostname: app2
+hostname: ${jsonencode(hostname)}
 
 users:
   - name: ops
     groups: [sudo]
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     shell: /bin/bash
-    ssh_authorized_keys:
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICiRLl/UtjDZM6d8xS5OfpQRvcckyc98aBsEC/69mlAK mikhail1@torvalds
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDzFMeePuPw6DEtlCw4TLPImyiuygm7ZU2oqGlzwNfLV roman@itmo
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAjPUvuL8QfVkrewG4pUfkdt592rHygjvzhXGrKIsXlh zeusina@zeusina-sh
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDgoLtkFJl7LNHnvuwHMMqkCbxvrcN+RohGz5W+QRdEU sergey@itmo
-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHXUtMK20jJDfFfcR2LGPF9mFpBa3eDFNTSvyUpCg91K miklpod@torvalds
+    ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
 
 package_update: true
 packages:
@@ -58,4 +53,4 @@ runcmd:
   - usermod -aG docker ops
 
   - docker rm -f whoami || true
-  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0 --verbose
+  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0
