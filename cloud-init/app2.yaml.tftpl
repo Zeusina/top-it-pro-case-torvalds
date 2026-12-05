@@ -12,6 +12,8 @@ package_update: true
 packages:
   - docker.io
   - curl
+  - rsyslog
+  - prometheus-node-exporter
 
 write_files:
   - path: /etc/ssh/sshd_config.d/99-lab.conf
@@ -38,9 +40,16 @@ write_files:
       SystemMaxUse=200M
       MaxRetentionSec=7day
 
+  - path: /etc/rsyslog.d/30-app2-forward.conf
+    content: |
+      *.* @${siem_ip}:514
+
 runcmd:
   - systemctl restart systemd-journald
   - systemctl restart ssh
+  - systemctl enable --now rsyslog
+  - systemctl restart rsyslog
+  - systemctl enable --now prometheus-node-exporter
 
   - >
     for i in $(seq 1 30); do
@@ -53,4 +62,4 @@ runcmd:
   - usermod -aG docker ops
 
   - docker rm -f whoami || true
-  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0
+  - docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0 --verbose

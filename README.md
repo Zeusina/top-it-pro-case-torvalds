@@ -30,7 +30,7 @@ terraform apply -var-file=environments/test/networks.tfvars -var-file=environmen
 
 Публичные SSH-ключи нужно положить в `keys/` с расширением `.pub`.
 Каталог игнорируется Git. Все ключи из него автоматически передаются как
-`ssh_public_keys` в шаблоны cloud-init; `app1`, `app2` и `bastion` добавляют их пользователю `ops`.
+`ssh_public_keys` в шаблоны cloud-init; `app1`, `app2`, `bastion` и `monitoring` (`siem`) добавляют их пользователю `ops`.
 Приватные ключи класть туда не нужно.
 Если каталог пуст, у `ops` не будет ключей для входа; заранее
 проверьте их наличие. Прежние ключи, прописанные в шаблоне, больше не
@@ -58,7 +58,7 @@ vms = {
 ```
 
 Шаблоны находятся в корневом каталоге `cloud-init/`: `app1.yaml.tftpl`,
-`app2.yaml.tftpl` и `bastion.yaml.tftpl` содержат настройки соответствующих VM.
+`app2.yaml.tftpl`, `bastion.yaml.tftpl`, `siem.yaml.tftpl` и `ugw.yaml.tftpl` содержат настройки соответствующих VM.
 Например, начало `cloud-init/app1.yaml.tftpl`:
 
 ```yaml
@@ -73,8 +73,7 @@ hostname: ${jsonencode(hostname)}
 не помещайте в него секреты, поскольку данные могут попасть в Terraform state.
 Тип `vars` сейчас — `map(string)`, поэтому значения шаблона должны быть строками.
 Для bastion список `app_ips` задаётся отдельно в `user_data_template` в
-`environments/test/compute.tfvars`; при изменении DMZ-адресов приложений
-обновляйте его вручную.
+`environments/test/compute.tfvars` (включая `app1`, `app2` и `monitoring`/`siem`); при изменении адресов обновляйте его вручную.
 
 #### Секреты
 
@@ -106,7 +105,7 @@ Terraform запускает `scripts/ugw-bootstrap.py` после создан�
 Список `admin_ips` задаётся в `terraform/secrets.auto.tfvars`; временное
 значение `0.0.0.0/0` не ограничивает доступ к bastion и Linux-dash.
 Адрес SIEM задаётся переменной `siem_ip` (по умолчанию `10.10.30.12`).
-Правило разрешает UDP 514 из DMZ в SIEM; экспорт журналов не настраивается.
+Правила межсетевого экрана разрешают `UDP 514` (syslog) из DMZ на SIEM, `TCP 9100` (`prometheus-node-exporter`) с SIEM на `app1`/`app2` и `TCP 9113` (`prometheus-nginx-exporter`) с SIEM на `app1`; экспорт журналов самого UGW по syslog настраивается отдельно.
 Для Linux-dash включён HTTPS с самоподписанным сертификатом для публичного IP;
 HTTP перенаправляется на HTTPS через nginx на app1 (порт 8082). Проверка TLS-сертификата API отключена.
 `CLOSE_WAN_API` в `scripts/ugw-bootstrap.py` по умолчанию выключен: перед его
@@ -134,18 +133,57 @@ API на WAN увеличивает риск атак, поэтому огран
 ротацию. Если секрет уже попадал в Git или state, его следует заменить и
 проверить копии state и историю Git.
 
+### Мониторинг и сбор логов (`monitoring` / `siem`)
+
+ВМ `monitoring` (hostname `siem`, IP `10.10.30.12`, сеть `MGMT`) настраивается шаблоном `cloud-init/siem.yaml.tftpl` и разворачивает стек наблюдаемости (Docker Compose V2, все веб-порты привязаны к `127.0.0.1` и не открыты наружу):
+
+| Компонент | Версия / пакет | Порт | Назначение |
+|---|---|---|---|
+| **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.157.0` | `127.0.0.1:8428` | Хранение и сбор Prometheus-метрик (`-promscrape.config`), ретеншен 14 дней, лимит кэша `256MB` |
+| **Loki** | `grafana/loki:3.7.11` | `127.0.0.1:3100` | Хранение логов (TSDB `v13`, локальная ФС), ретеншен 7 дней |
+| **Grafana Alloy** | `grafana/alloy:v1.22.0` | `127.0.0.1:12345` | Чтение `/var/log/remote/*.log` и отправка в Loki (`job="syslog"`) |
+| **Grafana** | `grafana/grafana:13.3.2` | `127.0.0.1:3000` | Веб-интерфейс, преднастроенные источники `VictoriaMetrics` (Prometheus) и `Loki`, дашборд `Lab Overview` |
+| **rsyslog** | системный пакет | `UDP 514` | Приём удалённых syslog-сообщений в `/var/log/remote/<IP>.log` (ротация 7 дней) |
+| **node-exporter** | `prometheus-node-exporter` | `TCP 9100` | Метрики самого хоста `siem` |
+
+Для стабильной работы на тарифе `PRC20.2-2048` (2 ГБ RAM) `cloud-init` создаёт `/swapfile` на 1 ГБ и задаёт `mem_limit` для контейнеров.
+
+#### Источники метрик и логов
+
+- **`app1` (`10.10.20.11`)**: `prometheus-node-exporter` (`9100`), `prometheus-nginx-exporter` (`9113`), `rsyslog` → `10.10.30.12:514/udp` (`/var/log/nginx/lab_access.json`, `/var/log/nginx/lab_error.log`, системные логи).
+- **`app2` (`10.10.20.12`)**: `prometheus-node-exporter` (`9100`), `rsyslog` → `10.10.30.12:514/udp` (системные логи).
+- **`siem` (`10.10.30.12`)**: `prometheus-node-exporter` (`host.docker.internal:9100`) и самомониторинг VictoriaMetrics (`127.0.0.1:8428`).
+- **`ugw` (`10.10.30.1`)**: при включении экспорта syslog в веб-консоли UserGate на `10.10.30.12:514/udp` журнал автоматически сохраняется в `/var/log/remote/10.10.30.1.log` и попадает в Loki.
+
+#### Доступ к Grafana
+
+Все сервисы мониторинга слушают только `127.0.0.1` на `siem`. Для доступа из браузера откройте SSH-туннель через `bastion`:
+
+```bash
+ssh -J ops@<UGW_PUBLIC_IP>:2222 -L 3000:127.0.0.1:3000 ops@10.10.30.12
+```
+
+После этого откройте `http://127.0.0.1:3000`. Логин — `admin`, пароль генерируется случайно при первом запуске ВМ (не хранится в Git и Terraform state); посмотреть его можно на `siem`:
+
+```bash
+sudo cat /opt/monitoring/.env
+```
+
+Конфиги и данные стека расположены в `/opt/monitoring/` (`compose.yaml`, `victoriametrics/`, `loki/`, `alloy/`, `grafana/`, `data/`), принятые syslog-файлы — в `/var/log/remote/`.
+
 ### Проверка стенда (smoke-тесты) /tests/check.sh
 
-Скрипт проверяет публикацию веб-сервисов через шлюз `ugw`, закрытие административных портов снаружи и доступ к внутренним узлам через бастион.
+Скрипт проверяет публикацию веб-сервисов через шлюз `ugw`, закрытие административных портов снаружи, доступ к внутренним узлам через бастион и работу машины мониторинга `siem`.
 
 #### Что проверяется
 
-- Доступность панели `Linux-dash` по `http://<UGW_PUBLIC_IP>/` (HTTP `200`).
+- Доступность панели `Linux-dash` по `http://<UGW_PUBLIC_IP>/` с переходом по редиректу на `https://` (`curl -skL`, итоговый HTTP `200`).
 - Работу `whoami` на порту `8081` и передачу клиентских заголовков (`RemoteAddr` / `X-Forwarded-For`).
 - Закрытие портов `22` и `8001` (консоль `ugw`) на внешнем интерфейсе.
 - SSH-доступ к хосту `bastion` по DNAT (порт `BASTION_PORT`, по умолчанию `2222`).
 - Доступ к `app1` и статус контейнера `whoami` на `app2` через `ProxyJump`.
 - Наличие собственных тестовых запросов (`trace=<id>`) в JSON-логе Nginx на `app1` (`/var/log/nginx/lab_access.json`, поля `remote`, `xff`, `status`, `rt`) и в логах контейнера `whoami` на `app2` (`docker logs whoami`).
+- На `siem` (при `CHECK_SIEM=1`): запуск контейнеров `victoriametrics`, `loki`, `alloy`, `grafana`, готовность `rsyslog` (UDP `514`), `prometheus-node-exporter` (`9100`), HTTP health-эндпоинтов всех сервисов, наличие активных таргетов `up == 1` в VictoriaMetrics (`siem`, `app1` node+nginx, `app2` node) и доставку `trace=<id>` в `/var/log/remote/<APP1_IP>.log` и Loki (`{job="syslog"}`).
 
 #### Требования
 
@@ -162,3 +200,5 @@ UGW_PUBLIC_IP=203.0.113.10 BASTION_PORT=22022 ./tests/check.sh
 - `BASTION_PORT` — порт DNAT для SSH до бастиона (по умолчанию `2222`).
 - `APP1_IP` — внутренний IP `app1` (по умолчанию `10.10.20.11`).
 - `APP2_IP` — внутренний IP `app2` (по умолчанию `10.10.20.12`).
+- `SIEM_IP` — внутренний IP `siem` (по умолчанию `10.10.30.12`).
+- `CHECK_SIEM` — выполнять ли проверки `siem` (`1` по умолчанию; задайте `0`, чтобы пропустить).

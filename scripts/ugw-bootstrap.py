@@ -321,7 +321,19 @@ def configure(api):
     if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 8001, 8081, 4040, 4443):
         raise ValueError("Invalid bastion port")
     expected = {
-        "firewall": ["iac-bastion-ssh", "iac-web-egress", "iac-dns-egress", "iac-inbound-ssh", "iac-inbound-whoami", "iac-inbound-linuxdash", "iac-dmz-syslog", "iac-deny-dmz-mgmt", "iac-deny-all"],
+        "firewall": [
+            "iac-bastion-ssh",
+            "iac-web-egress",
+            "iac-dns-egress",
+            "iac-inbound-ssh",
+            "iac-inbound-whoami",
+            "iac-inbound-linuxdash",
+            "iac-dmz-syslog",
+            "iac-deny-dmz-mgmt",
+            "iac-siem-node-exporter",
+            "iac-siem-nginx-exporter",
+            "iac-deny-all",
+        ],
         "nat": ["iac-dnat-bastion", "iac-dnat-whoami", "iac-snat"],
         "reverse": ["iac-linuxdash", "iac-linuxdash-https"],
     }
@@ -343,8 +355,8 @@ def configure(api):
             "protocols": [{"proto": protocol, "port": str(port), "source_port": ""}],
         })
         return ["service", ident]
-    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect = [service(proto, port) for proto, port in (
-        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082)
+    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect, node_exporter, nginx_exporter = [service(proto, port) for proto, port in (
+        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082), ("tcp", 9100), ("tcp", 9113)
     )]
     m, d, w = [by_name[name]["id"] for name in ("Management", "DMZ", "Untrusted")]
     def fw(name, src, dst, services, src_ips=(), dst_ips=(), action="accept"):
@@ -361,6 +373,8 @@ def configure(api):
         fw("iac-inbound-linuxdash", [w], [d], [http, https, redirect], admin_addresses, [a1]),
         fw("iac-dmz-syslog", [d], [m], [syslog], [], [siem_addr]),
         fw("iac-deny-dmz-mgmt", [d], [m], [], action="drop"),
+        fw("iac-siem-node-exporter", [m], [d], [node_exporter], [siem_addr], [a1, a2]),
+        fw("iac-siem-nginx-exporter", [m], [d], [nginx_exporter], [siem_addr], [a1]),
         fw("iac-deny-all", [], [], [], action="drop"),
     ]
     def nat(name, action, zi, zo, src, dst, services=(), **extra):
@@ -378,7 +392,13 @@ def configure(api):
         nat("iac-snat", "nat", [m, d], [w], [], [], target_ip="", port_mappings=[]),
     ]
     for rule in rules:
-        deny = api.find("firewall", "iac-deny-all") if rule["name"] in ("iac-inbound-linuxdash", "iac-dmz-syslog", "iac-deny-dmz-mgmt") else None
+        deny = api.find("firewall", "iac-deny-all") if rule["name"] in (
+            "iac-inbound-linuxdash",
+            "iac-dmz-syslog",
+            "iac-deny-dmz-mgmt",
+            "iac-siem-node-exporter",
+            "iac-siem-nginx-exporter",
+        ) else None
         api.ensure("firewall", rule, position=deny["position"] if deny else None)
     for rule in nats:
         api.ensure("nat", rule)

@@ -5,6 +5,8 @@ PUB_IP="${UGW_PUBLIC_IP:?Не задана переменная UGW_PUBLIC_IP}"
 BASTION_SSH_PORT="${BASTION_PORT:-2222}"
 APP1_IP="${APP1_IP:-10.10.20.11}"
 APP2_IP="${APP2_IP:-10.10.20.12}"
+SIEM_IP="${SIEM_IP:-10.10.30.12}"
+CHECK_SIEM="${CHECK_SIEM:-1}"
 TRACE_ID="check-$(date +%s)-$$"
 FAIL=0
 
@@ -29,7 +31,7 @@ ssh_via_bastion() {
 
 check_linux_dash() {
   local http_code
-  http_code="$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://${PUB_IP}/?trace=${TRACE_ID}")"
+  http_code="$(curl -skL -o /dev/null -w '%{http_code}' -m 5 "http://${PUB_IP}/?trace=${TRACE_ID}")"
 
   if [[ "$http_code" == "200" ]]; then
     log_ok "панель Linux-dash через ugw (trace=${TRACE_ID})"
@@ -113,6 +115,132 @@ check_app2_logs() {
   fi
 }
 
+check_siem_containers() {
+  local running container
+  local -a missing=()
+  running="$(ssh_via_bastion "$SIEM_IP" 'docker ps --format "{{.Names}}"' 2>/dev/null || true)"
+
+  for container in victoriametrics loki alloy grafana; do
+    if ! grep -Fxq "$container" <<< "$running"; then
+      missing+=("$container")
+    fi
+  done
+
+  if [[ "${#missing[@]}" -eq 0 ]]; then
+    log_ok "siem: контейнеры victoriametrics, loki, alloy, grafana запущены"
+  else
+    log_fail "siem: не запущены контейнеры: ${missing[*]}"
+  fi
+}
+
+check_siem_health() {
+  local entry name cmd
+  local -a checks=(
+    "rsyslog|systemctl is-active --quiet rsyslog && ss -lun | grep -qE ':514([[:space:]]|\$)'"
+    "node-exporter|curl -fsS -m 5 http://127.0.0.1:9100/metrics | grep -q '^node_'"
+    "VictoriaMetrics|curl -fsS -m 5 http://127.0.0.1:8428/health | grep -qi '^OK'"
+    "Loki|curl -fsS -m 5 http://127.0.0.1:3100/ready | grep -qi '^ready'"
+    "Alloy|curl -fsS -m 5 http://127.0.0.1:12345/-/ready >/dev/null"
+    "Grafana|curl -fsS -m 5 http://127.0.0.1:3000/api/health | grep -q '\"database\"'"
+  )
+
+  for entry in "${checks[@]}"; do
+    name="${entry%%|*}"
+    cmd="${entry#*|}"
+    if ssh_via_bastion "$SIEM_IP" "$cmd" >/dev/null 2>&1; then
+      log_ok "siem: сервис ${name} отвечает"
+    else
+      log_fail "siem: сервис ${name} недоступен"
+    fi
+  done
+}
+
+check_siem_metrics() {
+  local result
+  result="$(ssh_via_bastion "$SIEM_IP" 'python3 -' 2>/dev/null <<'PY' || true
+import json
+import urllib.request
+
+expected = {
+    ("node_exporter", "siem"),
+    ("node_exporter", "app1"),
+    ("node_exporter", "app2"),
+    ("nginx_exporter", "app1"),
+}
+data = json.loads(
+    urllib.request.urlopen("http://127.0.0.1:8428/api/v1/query?query=up", timeout=5).read()
+)
+up = {
+    (item["metric"].get("job"), item["metric"].get("host"))
+    for item in data.get("data", {}).get("result", [])
+    if item.get("value", [None, "0"])[1] == "1"
+}
+missing = sorted(f"{job}({host})" for job, host in expected - up)
+print("OK" if not missing else " ".join(missing))
+PY
+)"
+
+  if [[ "$result" == "OK" ]]; then
+    log_ok "siem: VictoriaMetrics собирает метрики с siem, app1 (node+nginx) и app2 (node)"
+  else
+    log_fail "siem: нет активных метрик в VictoriaMetrics: ${result:-ошибка запроса}"
+  fi
+}
+
+check_siem_logs() {
+  local attempt syslog_ok=0 loki_ok=0 remote_log
+
+  remote_log="/var/log/remote/${APP1_IP}.log"
+  for attempt in 1 2 3 4; do
+    if [[ "$syslog_ok" -eq 0 ]] && ssh_via_bastion "$SIEM_IP" "tail -n 200 -- '${remote_log}' 2>/dev/null" \
+      | grep -Fq "trace=${TRACE_ID}"; then
+      syslog_ok=1
+    fi
+
+    if [[ "$syslog_ok" -eq 1 && "$loki_ok" -eq 0 ]]; then
+      if ssh_via_bastion "$SIEM_IP" "python3 - '${TRACE_ID}'" 2>/dev/null <<'PY'
+import json
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+trace = sys.argv[1]
+now = time.time_ns()
+params = urllib.parse.urlencode({
+    "query": f'{{job="syslog"}} |= "trace={trace}"',
+    "start": str(now - 600 * 10**9),
+    "end": str(now + 600 * 10**9),
+    "limit": "5",
+})
+url = f"http://127.0.0.1:3100/loki/api/v1/query_range?{params}"
+data = json.loads(urllib.request.urlopen(url, timeout=5).read())
+sys.exit(0 if data.get("data", {}).get("result") else 1)
+PY
+      then
+        loki_ok=1
+        break
+      fi
+    fi
+
+    if [[ "$attempt" -lt 4 ]]; then
+      sleep 4
+    fi
+  done
+
+  if [[ "$syslog_ok" -eq 1 ]]; then
+    log_ok "siem (rsyslog): запрос trace=${TRACE_ID} принят в ${remote_log}"
+  else
+    log_fail "siem (rsyslog): запрос trace=${TRACE_ID} не найден в ${remote_log}"
+  fi
+
+  if [[ "$loki_ok" -eq 1 ]]; then
+    log_ok "siem (Loki): запрос trace=${TRACE_ID} найден в потоке {job=\"syslog\"}"
+  else
+    log_fail "siem (Loki): запрос trace=${TRACE_ID} не найден в Loki"
+  fi
+}
+
 main() {
   check_linux_dash
   check_whoami_http
@@ -123,6 +251,13 @@ main() {
   check_whoami_container
   check_app1_logs
   check_app2_logs
+
+  if [[ "$CHECK_SIEM" == "1" ]]; then
+    check_siem_containers
+    check_siem_health
+    check_siem_metrics
+    check_siem_logs
+  fi
 
   exit "$FAIL"
 }
