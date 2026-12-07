@@ -78,6 +78,40 @@ run "cloud_init_ssh_keys" {
   }
 }
 
+run "monitoring_memory_settings" {
+  command = plan
+
+  module {
+    source = "./modules/compute"
+  }
+
+  variables {
+    name       = "monitoring"
+    image_name = "Ubuntu"
+    zone       = "ru-3b"
+    flavor_id  = "flavor"
+    networks   = {}
+    user_data = templatefile("../cloud-init/siem.yaml.tftpl", {
+      hostname        = "siem"
+      app1_ip         = "10.10.20.11"
+      app2_ip         = "10.10.20.12"
+      ssh_public_keys = ["ssh-ed25519 example key"]
+    })
+  }
+
+  assert {
+    condition = (
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.mem_limit == "1g" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.memswap_limit == "1536m" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.mem_limit == "512m" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.memswap_limit == "768m" &&
+      trimspace(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/etc/sysctl.d/99-monitoring.conf"])) == "vm.swappiness = 10" &&
+      contains(yamldecode(openstack_compute_instance_v2.this.user_data).runcmd, "sysctl -p /etc/sysctl.d/99-monitoring.conf")
+    )
+    error_message = "Monitoring must configure the tested container memory and swappiness limits."
+  }
+}
+
 run "reject_multiple_user_data_sources" {
   command = plan
 

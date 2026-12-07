@@ -23,6 +23,12 @@ packages:
   - openssl
 
 write_files:
+  - path: /etc/sysctl.d/99-monitoring.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      vm.swappiness = 10
+
   - path: /etc/ssh/sshd_config.d/99-lab.conf
     owner: root:root
     permissions: "0644"
@@ -392,7 +398,8 @@ write_files:
           image: grafana/alloy:v1.22.0
           container_name: alloy
           restart: unless-stopped
-          mem_limit: 256m
+          mem_limit: 512m
+          memswap_limit: 768m
           depends_on:
             - loki
           command:
@@ -412,7 +419,8 @@ write_files:
           container_name: grafana
           restart: unless-stopped
           user: "472:472"
-          mem_limit: 512m
+          mem_limit: 1g
+          memswap_limit: 1536m
           depends_on:
             - victoriametrics
             - loki
@@ -430,6 +438,7 @@ write_files:
             - /opt/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
 
 runcmd:
+  - sysctl -p /etc/sysctl.d/99-monitoring.conf
   - |
     if [ ! -f /swapfile ]; then
       fallocate -l 1G /swapfile
