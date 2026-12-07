@@ -52,6 +52,33 @@ assert bootstrap.API.ensure(fake, "firewall", {"name": "allow"}, position=13) ==
 assert fake.added["position"] == 13
 
 
+class FakeFirewall:
+    def __init__(self):
+        self.rules = [{"id": 1, "name": "iac-deny-dmz-mgmt"}, {"id": 2, "name": "exporter"}]
+
+    def find(self, kind, name):
+        for position, rule in enumerate(self.rules, 1):
+            if rule["name"] == name:
+                return {**rule, "position": position}
+
+    def ensure(self, kind, rule, position):
+        self.rules.insert(position - 1, {"id": 3, **rule})
+
+    def call(self, method, ident, *args):
+        assert self.find("firewall", "iac-deny-dmz-mgmt")
+        if method == "v1.firewall.rule.delete":
+            self.rules = [rule for rule in self.rules if rule["id"] != ident]
+        else:
+            assert method == "v1.firewall.rule.update"
+            next(rule for rule in self.rules if rule["id"] == ident).update(args[0])
+
+
+firewall = FakeFirewall()
+bootstrap.ensure_exporter_before_deny(firewall, {"name": "exporter"})
+bootstrap.ensure_exporter_before_deny(firewall, {"name": "exporter"})
+assert [rule["name"] for rule in firewall.rules] == ["exporter", "iac-deny-dmz-mgmt"]
+
+
 class FakeZones:
     def __init__(self):
         self.zone = {"id": 3, "name": "Untrusted", "services_access": [
