@@ -130,6 +130,7 @@ resource "terraform_data" "ugw_bootstrap" {
     each.value.server_id,
     data.terraform_remote_state.public_ip.outputs.router_wan.ip_address,
     filesha256("${path.root}/../scripts/ugw-bootstrap.py"),
+    filesha256("${path.root}/../scripts/ugw-rules.json"),
     var.vms["app1"].networks["dmz"].fixed_ip,
     var.vms["app2"].networks["dmz"].fixed_ip,
     var.vms["bastion"].networks["mgmt"].fixed_ip,

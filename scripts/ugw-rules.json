@@ -1,0 +1,22 @@
+{
+  "firewall": [
+    {"name": "iac-bastion-ssh", "src": ["$mgmt"], "dst": ["$dmz"], "services": ["$ssh"], "src_ips": ["$bastion_addr"], "dst_ips": ["$app1_addr", "$app2_addr"]},
+    {"name": "iac-web-egress", "src": ["$mgmt", "$dmz"], "dst": ["$wan"], "services": ["$http", "$https"]},
+    {"name": "iac-dns-egress", "src": ["$mgmt", "$dmz"], "dst": ["$wan"], "services": ["$dns", "$dns_tcp"]},
+    {"name": "iac-inbound-ssh", "src": ["$wan"], "dst": ["$mgmt"], "services": ["$ssh"], "src_ips": "$admin_addresses", "dst_ips": ["$bastion_addr"]},
+    {"name": "iac-inbound-whoami", "src": ["$wan"], "dst": ["$dmz"], "services": ["$whoami"], "dst_ips": ["$app2_addr"]},
+    {"name": "iac-inbound-linuxdash", "src": ["$wan"], "dst": ["$dmz"], "services": ["$http", "$https", "$redirect"], "src_ips": "$admin_addresses", "dst_ips": ["$app1_addr"]},
+    {"name": "iac-dmz-syslog", "src": ["$dmz"], "dst": ["$mgmt"], "services": ["$syslog"], "dst_ips": ["$siem_addr"]},
+    {"name": "iac-deny-dmz-mgmt", "src": ["$dmz"], "dst": ["$mgmt"], "services": [], "action": "drop"},
+    {"name": "iac-deny-all", "src": [], "dst": [], "services": [], "action": "drop"}
+  ],
+  "nat": [
+    {"name": "iac-dnat-bastion", "action": "port_mapping", "zi": ["$wan"], "zo": [], "src": "$admin_addresses", "dst": ["$public_addr"], "services": ["$ssh_external"], "target_ip": "$bastion", "port_mappings": [{"proto": "tcp", "src_port": "$ssh_port", "dst_port": 22}]},
+    {"name": "iac-dnat-whoami", "action": "port_mapping", "zi": ["$wan"], "zo": [], "src": [], "dst": ["$public_addr"], "services": ["$whoami"], "target_ip": "$app2", "port_mappings": [{"proto": "tcp", "src_port": 8081, "dst_port": 8081}]},
+    {"name": "iac-snat", "action": "nat", "zi": ["$mgmt", "$dmz"], "zo": ["$wan"], "src": [], "dst": [], "target_ip": "", "port_mappings": []}
+  ],
+  "reverse": [
+    {"name": "iac-linuxdash", "src_zones": ["$wan"], "src_ips": "$admin_addresses", "dst_ips": ["$public_addr"], "servers": [["profile", "$redirect_backend"]], "is_https": false, "ports": [80], "rewrite_paths": [{"from": "$public_path", "to": "$public_path"}]},
+    {"name": "iac-linuxdash-https", "src_zones": ["$wan"], "src_ips": "$admin_addresses", "dst_ips": ["$public_addr"], "servers": [["profile", "$backend"]], "is_https": true, "ports": [443], "rewrite_paths": [{"from": "$public_path", "to": "$app1_path"}], "certificate_id": "$certificate", "ssl_profile_id": "$ssl_profile"}
+  ]
+}

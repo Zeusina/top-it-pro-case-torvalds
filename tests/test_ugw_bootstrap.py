@@ -1,5 +1,7 @@
 import importlib.util
 import ipaddress
+import json
+import tempfile
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -26,6 +28,19 @@ else:
 
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
+rules = bootstrap.load_rules()
+assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-dnat-whoami", "iac-snat"]
+assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
+with tempfile.TemporaryDirectory() as directory:
+    config = Path(directory) / "rules.json"
+    rules["firewall"][0]["src"] = ["$unknown"]
+    config.write_text(json.dumps(rules))
+    try:
+        bootstrap.load_rules(config)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid rule references must be rejected before connecting")
 assert bootstrap.parse_admin_ips('["192.0.2.7", "198.51.100.8/24"]') == ["192.0.2.7/32", "198.51.100.0/24"]
 for invalid in ('[]', '["::/0"]', '"0.0.0.0/0"'):
     try:

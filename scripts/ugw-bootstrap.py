@@ -30,6 +30,107 @@ TYPES = {
     "reverse": ("v1.reverseproxy.rules.list", "v1.reverseproxy.rule.add", "v1.reverseproxy.rule.update", ()),
 }
 
+RULES_PATH = Path(__file__).with_name("ugw-rules.json")
+RULE_REFS = {
+    "mgmt", "dmz", "wan", "ssh", "http", "https", "dns", "dns_tcp", "whoami",
+    "ssh_external", "syslog", "redirect", "bastion_addr", "app1_addr", "app2_addr",
+    "public_addr", "siem_addr", "admin_addresses", "bastion", "app2", "ssh_port",
+    "redirect_backend", "backend", "certificate", "ssl_profile", "public_path", "app1_path",
+}
+
+
+def load_rules(path=RULES_PATH):
+    with open(path, encoding="utf-8") as file:
+        config = json.load(file)
+    if not isinstance(config, dict) or set(config) != {"firewall", "nat", "reverse"}:
+        raise ValueError("Rules must contain firewall, nat and reverse lists")
+    required = {
+        "firewall": {"name", "src", "dst", "services"},
+        "nat": {"name", "action", "zi", "zo", "src", "dst", "target_ip", "port_mappings"},
+        "reverse": {"name", "src_zones", "src_ips", "dst_ips", "servers", "is_https", "ports", "rewrite_paths"},
+    }
+    allowed = {
+        "firewall": required["firewall"] | {"src_ips", "dst_ips", "action"},
+        "nat": required["nat"] | {"services"},
+        "reverse": required["reverse"] | {"certificate_id", "ssl_profile_id"},
+    }
+    def check_refs(value):
+        if isinstance(value, str) and value.startswith("$") and value[1:] not in RULE_REFS:
+            raise ValueError(f"Unknown rule reference: {value}")
+        if isinstance(value, dict):
+            for item in value.values():
+                check_refs(item)
+        if isinstance(value, list):
+            for item in value:
+                check_refs(item)
+    for kind, rules in config.items():
+        if not isinstance(rules, list) or not rules:
+            raise ValueError(f"{kind} must be a non-empty list")
+        names = set()
+        for rule in rules:
+            if not isinstance(rule, dict) or not required[kind] <= rule.keys() or not rule.keys() <= allowed[kind]:
+                raise ValueError(f"Invalid {kind} rule fields")
+            name = rule["name"]
+            if not isinstance(name, str) or not name.startswith("iac-") or name in names:
+                raise ValueError(f"Invalid or duplicate {kind} rule name: {name}")
+            names.add(name)
+            check_refs(rule)
+    sample_refs = {name: 1 for name in RULE_REFS}
+    sample_refs.update({name: ["service", 1] for name in (
+        "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect"
+    )})
+    sample_refs.update({name: ["list_id", 1] for name in (
+        "bastion_addr", "app1_addr", "app2_addr", "public_addr", "siem_addr"
+    )})
+    sample_refs.update(admin_addresses=[], bastion="192.0.2.1", app2="192.0.2.2",
+                       public_path="192.0.2.3/", app1_path="192.0.2.2/")
+    phase_refs = {
+        "firewall": RULE_REFS - {"backend", "redirect_backend", "certificate", "ssl_profile", "public_path", "app1_path"},
+        "nat": RULE_REFS - {"backend", "redirect_backend", "certificate", "ssl_profile", "public_path", "app1_path"},
+        "reverse": RULE_REFS,
+    }
+    def references(value):
+        if isinstance(value, str) and value.startswith("$"):
+            return {value[1:]}
+        if isinstance(value, dict):
+            return set().union(*(references(item) for item in value.values()))
+        if isinstance(value, list):
+            return set().union(*(references(item) for item in value))
+        return set()
+    list_fields = {
+        "firewall": ("src", "dst", "services", "src_ips", "dst_ips"),
+        "nat": ("zi", "zo", "src", "dst", "services", "port_mappings"),
+        "reverse": ("src_zones", "src_ips", "dst_ips", "servers", "ports", "rewrite_paths"),
+    }
+    for kind, rules in config.items():
+        for rule in rules:
+            if not references(rule) <= phase_refs[kind]:
+                raise ValueError(f"References unavailable for {kind}: {rule['name']}")
+            resolved = resolve_rule(rule, sample_refs)
+            if any(not isinstance(resolved[key], list) for key in list_fields[kind] if key in resolved):
+                raise ValueError(f"Invalid list in {kind} rule: {rule['name']}")
+            if kind == "firewall" and resolved.get("action", "accept") not in ("accept", "drop"):
+                raise ValueError(f"Invalid firewall action: {rule['name']}")
+            if kind == "nat" and (resolved["action"] not in ("nat", "port_mapping") or not isinstance(resolved["target_ip"], str)):
+                raise ValueError(f"Invalid NAT rule: {rule['name']}")
+            if kind == "reverse" and (not isinstance(resolved["is_https"], bool) or
+                                      any(type(port) is not int or not 1 <= port <= 65535 for port in resolved["ports"])):
+                raise ValueError(f"Invalid reverse proxy rule: {rule['name']}")
+    deny = config["firewall"][-1]
+    if deny != {"name": "iac-deny-all", "src": [], "dst": [], "services": [], "action": "drop"}:
+        raise ValueError("The final firewall rule must be the unconditional iac-deny-all")
+    return config
+
+
+def resolve_rule(value, refs):
+    if isinstance(value, str) and value.startswith("$"):
+        return refs[value[1:]]
+    if isinstance(value, list):
+        return [resolve_rule(item, refs) for item in value]
+    if isinstance(value, dict):
+        return {key: resolve_rule(item, refs) for key, item in value.items()}
+    return value
+
 
 def matches(actual, desired):
     if isinstance(desired, dict):
@@ -276,7 +377,7 @@ def ensure_lab_certificate(api, public_ip):
     return found[0]["id"]
 
 
-def configure(api):
+def configure(api, config):
     public_ip = ipaddress.IPv4Address(os.getenv("UGW_PUBLIC_IP", api.host))
     admin_ips = parse_admin_ips(os.getenv("ADMIN_IPS", '["0.0.0.0/0"]'))
     siem = str(ipaddress.IPv4Address(os.getenv("SIEM_IP", "10.10.30.12")))
@@ -320,11 +421,7 @@ def configure(api):
     ssh_port = int(os.getenv("BASTION_PORT", "2222"))
     if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 8001, 8081, 4040, 4443):
         raise ValueError("Invalid bastion port")
-    expected = {
-        "firewall": ["iac-bastion-ssh", "iac-web-egress", "iac-dns-egress", "iac-inbound-ssh", "iac-inbound-whoami", "iac-inbound-linuxdash", "iac-dmz-syslog", "iac-deny-dmz-mgmt", "iac-deny-all"],
-        "nat": ["iac-dnat-bastion", "iac-dnat-whoami", "iac-snat"],
-        "reverse": ["iac-linuxdash", "iac-linuxdash-https"],
-    }
+    expected = {kind: [rule["name"] for rule in rules] for kind, rules in config.items()}
     for kind, names in expected.items():
         for rule in api.rows(kind):
             if rule.get("enabled", True) and rule["name"] not in names:
@@ -352,17 +449,6 @@ def configure(api):
                     src_zones=src, dst_zones=dst, src_ips=list(src_ips), dst_ips=list(dst_ips),
                     services=services, users=[], src_zones_negate=False, dst_zones_negate=False,
                     src_ips_negate=False, dst_ips_negate=False, services_negate=False, log=True)
-    rules = [
-        fw("iac-bastion-ssh", [m], [d], [ssh], [bastion_addr], [a1, a2]),
-        fw("iac-web-egress", [m, d], [w], [http, https]),
-        fw("iac-dns-egress", [m, d], [w], [dns, dns_tcp]),
-        fw("iac-inbound-ssh", [w], [m], [ssh], admin_addresses, [bastion_addr]),
-        fw("iac-inbound-whoami", [w], [d], [whoami], [], [a2]),
-        fw("iac-inbound-linuxdash", [w], [d], [http, https, redirect], admin_addresses, [a1]),
-        fw("iac-dmz-syslog", [d], [m], [syslog], [], [siem_addr]),
-        fw("iac-deny-dmz-mgmt", [d], [m], [], action="drop"),
-        fw("iac-deny-all", [], [], [], action="drop"),
-    ]
     def nat(name, action, zi, zo, src, dst, services=(), **extra):
         return dict(name=name, description="Managed by bootstrap", enabled=True, action=action,
                     zone_in=zi, zone_out=zo, source_ip=src, dest_ip=dst, service=list(services), users=[], log=True,
@@ -370,32 +456,28 @@ def configure(api):
                     zone_in_negate=False, zone_out_negate=False, source_ip_negate=False, dest_ip_negate=False,
                     log_session_start=True, log_limit=False, log_limit_value="3/h", log_limit_burst=5,
                     scenario_rule_id=False, **extra)
-    nats = [
-        nat("iac-dnat-bastion", "port_mapping", [w], [], admin_addresses, [public_addr], services=[ssh_external], target_ip=bastion,
-            port_mappings=[{"proto": "tcp", "src_port": ssh_port, "dst_port": 22}]),
-        nat("iac-dnat-whoami", "port_mapping", [w], [], [], [public_addr], services=[whoami], target_ip=app2,
-            port_mappings=[{"proto": "tcp", "src_port": 8081, "dst_port": 8081}]),
-        nat("iac-snat", "nat", [m, d], [w], [], [], target_ip="", port_mappings=[]),
-    ]
-    for rule in rules:
-        deny = api.find("firewall", "iac-deny-all") if rule["name"] in ("iac-inbound-linuxdash", "iac-dmz-syslog", "iac-deny-dmz-mgmt") else None
+    refs = dict(mgmt=m, dmz=d, wan=w, ssh=ssh, http=http, https=https, dns=dns, dns_tcp=dns_tcp,
+                whoami=whoami, ssh_external=ssh_external, syslog=syslog, redirect=redirect,
+                bastion_addr=bastion_addr, app1_addr=a1, app2_addr=a2, public_addr=public_addr,
+                siem_addr=siem_addr, admin_addresses=admin_addresses, bastion=bastion, app2=app2,
+                ssh_port=ssh_port)
+    for spec in config["firewall"]:
+        rule = fw(**resolve_rule(spec, refs))
+        deny = api.find("firewall", "iac-deny-all") if rule["name"] != "iac-deny-all" else None
         api.ensure("firewall", rule, position=deny["position"] if deny else None)
-    for rule in nats:
-        api.ensure("nat", rule)
+    for spec in config["nat"]:
+        api.ensure("nat", nat(**resolve_rule(spec, refs)))
     backend = api.ensure("backend", dict(name="iac-linuxdash-backend", description="Managed by bootstrap", address=app1, port=80))
     redirect_backend = api.ensure("backend", dict(name="iac-linuxdash-redirect", description="Managed by bootstrap", address=app1, port=8082))
-    reverse = dict(name="iac-linuxdash", description="Managed by bootstrap", enabled=True, src_zones=[w],
-                   src_ips=admin_addresses, dst_ips=[public_addr], servers=[["profile", redirect_backend]], is_https=False,
-                   ports=[80], users=[], rewrite_paths=[{"from": str(public_ip) + "/", "to": str(public_ip) + "/"}])
-    api.ensure("reverse", reverse)
     certificate = ensure_lab_certificate(api, public_ip)
     ssl_profile = api.call("v2.settings.get.params", ["web_console_ssl_profile_id"])["web_console_ssl_profile_id"]
     if not ssl_profile:
         raise RuntimeError("The web console SSL profile is not configured")
-    api.ensure("reverse", {**reverse, "name": "iac-linuxdash-https", "ports": [443], "is_https": True,
-                           "servers": [["profile", backend]],
-                           "rewrite_paths": [{"from": str(public_ip) + "/", "to": app1 + "/"}],
-                           "certificate_id": certificate, "ssl_profile_id": ssl_profile})
+    refs.update(backend=backend, redirect_backend=redirect_backend, certificate=certificate,
+                ssl_profile=ssl_profile, public_path=str(public_ip) + "/", app1_path=app1 + "/")
+    for spec in config["reverse"]:
+        api.ensure("reverse", {"description": "Managed by bootstrap", "enabled": True, "users": [],
+                               **resolve_rule(spec, refs)})
     for kind, names in expected.items():
         actual = [row["name"] for row in api.rows(kind) if row.get("enabled", True)]
         if actual != names:
@@ -413,9 +495,10 @@ def configure(api):
 def main():
     api = None
     try:
+        config = load_rules()
         api = API()
         api.connect()
-        configure(api)
+        configure(api, config)
     except Exception as exc:
         if isinstance(exc, xmlrpc.client.Fault):
             log.error("API fault %s; inspect UserGate logs", exc.faultCode)
