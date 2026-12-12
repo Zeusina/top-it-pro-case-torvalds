@@ -3,6 +3,7 @@ import ipaddress
 import json
 import subprocess
 import tempfile
+import xmlrpc.client
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -29,6 +30,23 @@ else:
 
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
+
+class FailingServer:
+    def __getattr__(self, method):
+        def fail(*args):
+            raise xmlrpc.client.Fault(111, "invalid field")
+        return fail
+
+fake_api = object.__new__(bootstrap.API)
+fake_api.server = FailingServer()
+fake_api.token = "secret-token"
+try:
+    fake_api.call("v1.snmp.rule.add", {"password": "secret-password"})
+except xmlrpc.client.Fault as exc:
+    assert exc.faultCode == 111
+else:
+    raise AssertionError("API errors must propagate")
+
 rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
@@ -147,3 +165,36 @@ bootstrap.set_zone_services(zones, "Untrusted", {8: False, 18: True})
 bootstrap.set_zone_services(zones, "Untrusted", {8: False, 18: True})
 assert zones.updates == 1
 assert [(item["service_id"], item["enabled"]) for item in zones.zone["services_access"]] == [(8, False), (18, True)]
+
+class MonitoringAPI:
+    def __init__(self):
+        self.zone = {"id": 3, "name": "Management", "services_access": [
+            {"service_id": 2, "enabled": False, "allowed_ips": []},
+            {"service_id": 34, "enabled": True, "allowed_ips": []},
+        ]}
+        self.calls = []
+    def pages(self, method):
+        return []
+    def address(self, value, label):
+        assert value == "10.10.30.12" and label == "SIEM"
+        return ["list_id", 42]
+    def call(self, method, *args):
+        self.calls.append((method, args))
+        if method == "v1.snmp.rule.events":
+            return ["cpu"]
+        if method == "v1.statistics.logexport.rules.list":
+            return []
+        if method == "v1.netmanager.zones.list":
+            return [self.zone]
+        if method == "v1.netmanager.zone.update":
+            self.zone["services_access"] = args[1]["services_access"]
+        if method == "v1.snmp.security.profile.add":
+            return 7
+
+monitoring = MonitoringAPI()
+bootstrap.configure_monitoring(monitoring, "10.10.30.12", "auth-password", "priv-password")
+assert monitoring.zone["services_access"][0] == {"service_id": 2, "enabled": True, "allowed_ips": [["list_id", 42]]}
+assert any(method == "v1.snmp.rule.add" and args[0]["version"] == 3 and args[0]["enabled_query"] for method, args in monitoring.calls)
+assert any(method == "v1.statistics.logexport.rule.add" and args[0]["transport"]["target"] == "10.10.30.12" for method, args in monitoring.calls)
+bootstrap.configure_monitoring(monitoring, "10.10.30.12", "auth-password", "priv-password")
+assert sum(method == "v1.netmanager.zone.update" for method, args in monitoring.calls) == 1

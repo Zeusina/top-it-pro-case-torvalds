@@ -169,7 +169,7 @@ Terraform запускает `scripts/ugw-bootstrap.py` после создан�
 Список `admin_ips` задаётся в `terraform/secrets.auto.tfvars`; временное
 значение `0.0.0.0/0` не ограничивает доступ к bastion, Linux-dash и Grafana.
 Адрес SIEM задаётся переменной `siem_ip` (по умолчанию `10.10.30.12`).
-Правила межсетевого экрана разрешают `UDP 514` (syslog) из DMZ на SIEM, `TCP 9100` (`prometheus-node-exporter`) с SIEM на `app1`/`app2` и `TCP 9113` (`prometheus-nginx-exporter`) с SIEM на `app1`; экспорт журналов самого UGW по syslog настраивается отдельно.
+Правила межсетевого экрана разрешают `UDP 514` (syslog) из DMZ на SIEM, `TCP 9100` (`prometheus-node-exporter`) с SIEM на `app1`/`app2` и `TCP 9113` (`prometheus-nginx-exporter`) с SIEM на `app1`.
 Общий домен сервисов задаётся через `domain`. При наличии
 `certs/fullchain.pem` и `certs/privkey.pem` bootstrap импортирует сертификат
 для домена в UserGate. Если оба файла отсутствуют, используется прежний
@@ -237,7 +237,21 @@ API на WAN увеличивает риск атак, поэтому огран
 - **`app1` (`10.10.20.11`)**: `prometheus-node-exporter` (`9100`), `prometheus-nginx-exporter` (`9113`), `rsyslog` → `10.10.30.12:514/udp` (`/var/log/nginx/lab_access.json`, `/var/log/nginx/lab_error.log`, системные логи).
 - **`app2` (`10.10.20.12`)**: `prometheus-node-exporter` (`9100`), `rsyslog` → `10.10.30.12:514/udp` (системные логи).
 - **`siem` (`10.10.30.12`)**: `prometheus-node-exporter` (`host.docker.internal:9100`) и самомониторинг VictoriaMetrics (`127.0.0.1:8428`).
-- **`ugw` (`10.10.30.1`)**: при включении экспорта syslog в веб-консоли UserGate на `10.10.30.12:514/udp` журнал автоматически сохраняется в `/var/log/remote/10.10.30.1.log` и попадает в Loki.
+- **`ugw`**: SNMPv3 (SHA/AES) опрашивается с SIEM через `snmp-exporter`;
+  CPU, RAM и заполнение диска журналов выводятся в `Lab Overview`. Адрес UGW
+  берётся из шлюза подсети `mgmt`. Bootstrap настраивает экспорт журналов
+  событий, трафика и веб-доступа по UDP syslog на SIEM; Loki читает файл
+  `/var/log/remote/<адрес UGW>.log`.
+
+Задайте `ugw_snmp_auth_password` и `ugw_snmp_priv_password` в локальном
+`terraform/secrets.auto.tfvars`. Bootstrap включает SNMP только в зоне Management
+и ограничивает доступ IP-адресом SIEM; при применении список разрешённых
+SNMP-адресов этой зоны будет заменён. Учётные данные SNMP окажутся в state,
+планах, user-data и файле `snmp.yml` на SIEM: ограничьте доступ к ним. Syslog
+через UDP не шифруется и может терять сообщения. Для существующего стенда
+проверьте план: изменение cloud-init может пересоздать monitoring VM.
+После применения проверьте `up{job="ugw"}` и появление журнала UGW в Loki;
+совместимость SNMP и API экспорта с конкретной версией UGW нужно проверить на стенде.
 
 #### Доступ к Grafana
 

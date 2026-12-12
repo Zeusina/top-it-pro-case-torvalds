@@ -41,6 +41,24 @@ variable "grafana_admin_password" {
   }
 }
 
+variable "ugw_snmp_auth_password" {
+  type      = string
+  sensitive = true
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,64}$", var.ugw_snmp_auth_password))
+    error_message = "ugw_snmp_auth_password must be 16-64 letters, digits, underscores or hyphens."
+  }
+}
+
+variable "ugw_snmp_priv_password" {
+  type      = string
+  sensitive = true
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,64}$", var.ugw_snmp_priv_password))
+    error_message = "ugw_snmp_priv_password must be 16-64 letters, digits, underscores or hyphens."
+  }
+}
+
 variable "ugw_init" {
   description = "UGW initialization values; they will be stored in Terraform state and instance user data."
   sensitive   = true

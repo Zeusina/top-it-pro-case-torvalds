@@ -57,7 +57,7 @@ module "compute" {
     merge(
       each.value.user_data_template.vars,
       { ssh_public_keys = local.ssh_public_keys },
-      each.key == "monitoring" ? { domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode(var.grafana_admin_password) } : {},
+      each.key == "monitoring" ? { domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode(var.grafana_admin_password), ugw_ip = module.network["mgmt"].subnet_gateway_ip, snmp_auth_password = var.ugw_snmp_auth_password, snmp_priv_password = var.ugw_snmp_priv_password } : {},
       each.key == "app1" ? { dash_username = var.dash_username, dash_password_b64 = base64encode(var.dash_password) } : {},
       each.value.user_data_template.app_ips != null ? { app_ips = each.value.user_data_template.app_ips } : {},
       each.key == "ugw" ? local.ugw_init : {}
@@ -144,21 +144,25 @@ resource "terraform_data" "ugw_bootstrap" {
     sha256(var.ugw_init.admin_password),
     sha256(jsonencode(var.admin_ips)),
     var.siem_ip,
+    sha256(var.ugw_snmp_auth_password),
+    sha256(var.ugw_snmp_priv_password),
   ]
 
   provisioner "local-exec" {
     command = "python3 ../scripts/ugw-bootstrap.py"
     environment = {
-      UGW_HOST     = data.terraform_remote_state.public_ip.outputs.router_wan.ip_address
-      UGW_PASSWORD = var.ugw_init.admin_password
-      APP1_IP      = var.vms["app1"].networks["dmz"].fixed_ip
-      APP2_IP      = var.vms["app2"].networks["dmz"].fixed_ip
-      BASTION_IP   = var.vms["bastion"].networks["mgmt"].fixed_ip
-      UGW_MGMT_MAC = var.vms["ugw"].networks["mgmt"].mac_address
-      UGW_DMZ_MAC  = var.vms["ugw"].networks["dmz"].mac_address
-      ADMIN_IPS    = jsonencode(var.admin_ips)
-      SIEM_IP      = var.siem_ip
-      DOMAIN       = var.domain
+      UGW_HOST           = data.terraform_remote_state.public_ip.outputs.router_wan.ip_address
+      UGW_PASSWORD       = var.ugw_init.admin_password
+      APP1_IP            = var.vms["app1"].networks["dmz"].fixed_ip
+      APP2_IP            = var.vms["app2"].networks["dmz"].fixed_ip
+      BASTION_IP         = var.vms["bastion"].networks["mgmt"].fixed_ip
+      UGW_MGMT_MAC       = var.vms["ugw"].networks["mgmt"].mac_address
+      UGW_DMZ_MAC        = var.vms["ugw"].networks["dmz"].mac_address
+      ADMIN_IPS          = jsonencode(var.admin_ips)
+      SIEM_IP            = var.siem_ip
+      DOMAIN             = var.domain
+      SNMP_AUTH_PASSWORD = var.ugw_snmp_auth_password
+      SNMP_PRIV_PASSWORD = var.ugw_snmp_priv_password
     }
   }
 }

@@ -28,6 +28,8 @@ override_data {
 variables {
   domain                 = "example.com"
   grafana_admin_password = "test-grafana-password"
+  ugw_snmp_auth_password = "test-auth-password"
+  ugw_snmp_priv_password = "test-priv-password"
   dash_username          = "admin"
   dash_password          = "test-password-12345"
   admin_ips              = ["0.0.0.0/0"]
@@ -136,6 +138,9 @@ run "monitoring_memory_settings" {
       siem_ip                    = "10.10.30.12"
       domain                     = "example.com"
       grafana_admin_password_b64 = base64encode("test-grafana-password")
+      snmp_auth_password         = "test-auth-password"
+      snmp_priv_password         = "test-priv-password"
+      ugw_ip                     = "10.10.30.1"
       ssh_public_keys            = ["ssh-ed25519 example key"]
     })
   }
@@ -170,6 +175,21 @@ run "monitoring_memory_settings" {
       ])
     )
     error_message = "Monitoring must provision both dashboards and initialize Grafana from the supplied password without overwriting an existing .env."
+  }
+
+  assert {
+    condition = (
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/snmp/snmp.yml"])).auths.ugw_v3.security_level == "authPriv" &&
+      one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.owner if f.path == "/opt/monitoring/snmp/snmp.yml"]) == "root:root" &&
+      one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.permissions if f.path == "/opt/monitoring/snmp/snmp.yml"]) == "0400" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/snmp/snmp.yml"])).auths.ugw_v3.password == "test-auth-password" &&
+      length(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/snmp/snmp.yml"])).modules.usergate.metrics) == 3 &&
+      one([for p in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).panels : p.type if p.id == 8]) == "state-timeline" &&
+      one([for p in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).panels : p.targets[0].expr if p.id == 8]) == "up{job=\"ugw\"}" &&
+      strcontains(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"]), "usergate_cpu_percent") &&
+      strcontains(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"]), "/var/log/remote/10.10.30.1.log")
+    )
+    error_message = "UserGate SNMPv3 and log dashboard must be configured."
   }
 }
 
@@ -212,11 +232,11 @@ run "test_environment" {
 
   assert {
     condition = (
-      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "#cloud-config\n") &&
-      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).hostname == "siem" &&
-      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).packages, "docker-compose-v2") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.11:9100") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.12:9100")
+      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password"), snmp_auth_password = "test-auth-password", snmp_priv_password = "test-priv-password", ugw_ip = "10.10.30.1" })), "#cloud-config\n") &&
+      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password"), snmp_auth_password = "test-auth-password", snmp_priv_password = "test-priv-password", ugw_ip = "10.10.30.1" }))).hostname == "siem" &&
+      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password"), snmp_auth_password = "test-auth-password", snmp_priv_password = "test-priv-password", ugw_ip = "10.10.30.1" }))).packages, "docker-compose-v2") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password"), snmp_auth_password = "test-auth-password", snmp_priv_password = "test-priv-password", ugw_ip = "10.10.30.1" })), "10.10.20.11:9100") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password"), snmp_auth_password = "test-auth-password", snmp_priv_password = "test-priv-password", ugw_ip = "10.10.30.1" })), "10.10.20.12:9100")
     )
     error_message = "Monitoring cloud-init must render a valid SIEM stack with app1 and app2 scrape targets."
   }
