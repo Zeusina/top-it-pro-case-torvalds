@@ -12,3 +12,25 @@ run = "terraform destroy -var-file=environments/test/networks.tfvars -var-file=e
 [tasks.terraform-plan-test]
 dir = "{{ config_root }}/terraform"
 run = "terraform plan -var-file=environments/test/networks.tfvars -var-file=environments/test/compute.tfvars"
+
+[tasks.terraform-public-ip-init]
+dir = "{{ config_root }}/terraform/public-ip"
+run = "terraform init"
+
+[tasks.terraform-public-ip-plan-test]
+dir = "{{ config_root }}/terraform/public-ip"
+run = """
+set -e
+if [ -f ../clouds.yml ]; then export OS_CLIENT_CONFIG_FILE=../clouds.yml; fi
+terraform workspace select test
+terraform plan -var-file=test.tfvars
+"""
+
+[tasks.terraform-public-ip-apply-test]
+dir = "{{ config_root }}/terraform/public-ip"
+run = """
+set -e
+if [ -f ../clouds.yml ]; then export OS_CLIENT_CONFIG_FILE=../clouds.yml; fi
+terraform workspace select test
+terraform apply -var-file=test.tfvars
+"""

@@ -25,10 +25,15 @@ write_files:
         '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
       server {
         listen 80 default_server;
+        absolute_redirect off;
         access_log /var/log/nginx/lab_access.json lab_json;
         error_log /var/log/nginx/lab_error.log warn;
-        location / {
-          proxy_pass http://127.0.0.1:8080;
+        location = /dash { return 301 /dash/; }
+        location / { return 404; }
+        location /dash/ {
+          auth_basic "Linux-dash";
+          auth_basic_user_file /etc/nginx/.dash-htpasswd;
+          proxy_pass http://127.0.0.1:8080/;
           proxy_set_header Host $host;
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -36,7 +41,10 @@ write_files:
       }
       server {
         listen 8082;
-        return 301 https://$host$request_uri;
+        location = / { return 301 https://$host/whoami$is_args$args; }
+        location = /__ugw_https_root/ { return 301 https://$host/whoami$is_args$args; }
+        location ^~ /__ugw_https_root/ { return 404; }
+        location / { return 301 https://$host$request_uri; }
       }
 
   - path: /etc/nginx/conf.d/metrics.conf
@@ -84,7 +92,7 @@ write_files:
       After=network.target
       [Service]
       WorkingDirectory=/opt/linux-dash/app/server
-      ExecStart=/opt/linux-dash/app/server/linux-dash-server -listen 127.0.0.1:8080
+        ExecStart=/opt/linux-dash/app/server/linux-dash-server -listen 127.0.0.1:8080
       StandardOutput=journal
       StandardError=journal    
       Restart=always
@@ -110,6 +118,11 @@ write_files:
       *.* @${siem_ip}:514
 
 runcmd:
+  - |
+    umask 077
+    printf '%s:%s\n' '${dash_username}' "$(printf '%s' '${dash_password_b64}' | base64 -d | openssl passwd -6 -stdin)" > /etc/nginx/.dash-htpasswd
+    chown root:www-data /etc/nginx/.dash-htpasswd
+    chmod 640 /etc/nginx/.dash-htpasswd
   - export HOME=/root
   - export GOCACHE=/root/.cache/go-build
   - export GOPATH=/root/go

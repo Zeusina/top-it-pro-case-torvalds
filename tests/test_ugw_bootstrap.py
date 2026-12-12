@@ -1,5 +1,8 @@
 import importlib.util
 import ipaddress
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -26,6 +29,50 @@ else:
 
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
+rules = bootstrap.load_rules()
+firewall_names = [rule["name"] for rule in rules["firewall"]]
+assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
+assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-snat"]
+assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https", "iac-root-https"]
+assert rules["reverse"][1]["src_ips"] == []
+assert all(rule["src_ips"] == "$admin_addresses" for rule in rules["reverse"][2:4])
+assert rules["reverse"][-1]["src_ips"] == []
+assert all(mapping["src_port"] not in (8080, 8081, 8082) for rule in rules["nat"] for mapping in rule["port_mappings"])
+assert rules["reverse"][-1]["servers"] == [["profile", "$redirect_backend"]]
+assert rules["reverse"][-1]["rewrite_paths"] == [{"from": "$public_path", "to": "$root_redirect_path"}]
+assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
+with tempfile.TemporaryDirectory() as directory:
+    config = Path(directory) / "rules.json"
+    rules["firewall"][0]["src"] = ["$unknown"]
+    config.write_text(json.dumps(rules))
+    try:
+        bootstrap.load_rules(config)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid rule references must be rejected before connecting")
+with tempfile.TemporaryDirectory() as directory:
+    cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=example.com", "-addext", "subjectAltName=DNS:example.com",
+                    "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    class FakeCertificates:
+        def __init__(self):
+            self.items = []
+        def pages(self, method):
+            return self.items
+        def call(self, method, data):
+            self.items.append({"name": data["name"], "id": 42, "has_private_key": True})
+    cert_api = FakeCertificates()
+    assert bootstrap.ensure_domain_certificate(cert_api, "example.com", cert, key) == 42
+    assert bootstrap.ensure_domain_certificate(cert_api, "example.com", cert, key) == 42
+    assert len(cert_api.items) == 1
+    try:
+        bootstrap.ensure_domain_certificate(cert_api, "other.example.com", cert, key)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("Certificates for another hostname must be rejected")
 assert bootstrap.parse_admin_ips('["192.0.2.7", "198.51.100.8/24"]') == ["192.0.2.7/32", "198.51.100.0/24"]
 for invalid in ('[]', '["::/0"]', '"0.0.0.0/0"'):
     try:

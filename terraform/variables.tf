@@ -4,11 +4,41 @@ variable "networks" {
   }))
 }
 
-variable "wan" {
-  type = object({
-    description    = string
-    security_group = string
-  })
+variable "domain" {
+  description = "Public DNS name for services."
+  type        = string
+
+  validation {
+    condition     = length(var.domain) <= 253 && can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$", var.domain))
+    error_message = "domain must be a DNS hostname."
+  }
+}
+
+variable "dash_username" {
+  type = string
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]{1,64}$", var.dash_username))
+    error_message = "dash_username must contain only letters, digits, dot, underscore or hyphen."
+  }
+}
+
+variable "dash_password" {
+  type      = string
+  sensitive = true
+  validation {
+    condition     = length(var.dash_password) >= 16 && !strcontains(var.dash_password, "\n") && !strcontains(var.dash_password, "\r")
+    error_message = "dash_password must be at least 16 characters and contain no newline."
+  }
+}
+
+variable "grafana_admin_password" {
+  description = "Initial Grafana admin password; stored in Terraform state and VM user data."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,128}$", var.grafana_admin_password))
+    error_message = "grafana_admin_password must be 16-128 letters, digits, underscores or hyphens."
+  }
 }
 
 variable "ugw_init" {

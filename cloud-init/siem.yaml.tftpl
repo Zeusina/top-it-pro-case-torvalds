@@ -430,8 +430,11 @@ write_files:
             - GF_USERS_ALLOW_SIGN_UP=false
             - GF_ANALYTICS_REPORTING_ENABLED=false
             - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+            - GF_SERVER_ROOT_URL=https://${domain}/grafana/
+            - GF_SERVER_SERVE_FROM_SUB_PATH=true
           ports:
             - "127.0.0.1:3000:3000"
+            - "${siem_ip}:3000:3000"
           volumes:
             - /opt/monitoring/data/grafana:/var/lib/grafana
             - /opt/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -455,9 +458,34 @@ runcmd:
   - chown -R 472:472 /opt/monitoring/data/grafana
   - |
     if [ ! -f /opt/monitoring/.env ]; then
-      printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 12)" > /opt/monitoring/.env
+      umask 077
+      printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(printf '%s' '${grafana_admin_password_b64}' | base64 -d)" > /opt/monitoring/.env
       chmod 600 /opt/monitoring/.env
     fi
+  - |
+    set -eu
+    dashboard="$(mktemp)"
+    trap 'rm -f "$dashboard"' EXIT
+    curl -fsSL --retry 5 --connect-timeout 10 https://grafana.com/api/dashboards/1860/revisions/latest/download -o "$dashboard"
+    python3 - "$dashboard" <<'PY'
+    import json, os, sys
+    with open(sys.argv[1]) as f:
+        dashboard = json.load(f)
+    def bind(value):
+        if isinstance(value, dict):
+            return {key: bind(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [bind(item) for item in value]
+        return "victoriametrics" if value == "$" + "{ds_prometheus}" else value
+    dashboard = bind(dashboard)
+    dashboard["templating"]["list"] = [v for v in dashboard["templating"]["list"] if v["name"] != "ds_prometheus"]
+    assert dashboard["uid"] == "rYdddlPWk" and dashboard["title"] == "Node Exporter Full"
+    target = "/opt/monitoring/grafana/dashboards/node-exporter-full.json"
+    with open(target + ".tmp", "w") as f:
+        json.dump(dashboard, f)
+    os.chmod(target + ".tmp", 0o644)
+    os.replace(target + ".tmp", target)
+    PY
   - systemctl restart systemd-journald
   - sshd -t
   - systemctl restart ssh

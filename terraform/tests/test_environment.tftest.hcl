@@ -10,8 +10,27 @@ mock_provider "selectel" {
   }
 }
 
+override_data {
+  target = data.terraform_remote_state.public_ip
+  values = {
+    outputs = {
+      router_wan = {
+        id         = "public-port"
+        network_id = "public-network"
+        ip_address = "192.0.2.2"
+        subnet     = "192.0.2.0/24"
+        gateway    = "192.0.2.1"
+      }
+    }
+  }
+}
+
 variables {
-  admin_ips = ["0.0.0.0/0"]
+  domain                 = "example.com"
+  grafana_admin_password = "test-grafana-password"
+  dash_username          = "admin"
+  dash_password          = "test-password-12345"
+  admin_ips              = ["0.0.0.0/0"]
   ugw_init = {
     admin_password     = "test-password"
     license_pin        = "test-pin"
@@ -38,7 +57,7 @@ run "cloud_init" {
     zone       = "ru-3b"
     flavor_id  = "flavor"
     networks   = {}
-    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", siem_ip = "10.10.30.12", ssh_public_keys = ["ssh-ed25519 example key"] })
+    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", siem_ip = "10.10.30.12", ssh_public_keys = ["ssh-ed25519 example key"], dash_username = "admin", dash_password_b64 = base64encode("test-password-12345") })
   }
 
   assert {
@@ -49,6 +68,25 @@ run "cloud_init" {
   assert {
     condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[1].ssh_authorized_keys == ["ssh-ed25519 example key"]
     error_message = "The app1 cloud-init must contain the supplied SSH keys."
+  }
+
+  assert {
+    condition = (
+      strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic \"Linux-dash\";") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location /dash/") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic_user_file /etc/nginx/.dash-htpasswd;")
+    )
+    error_message = "Linux-dash must require Basic Auth on its subpath."
+  }
+
+  assert {
+    condition = (
+      strcontains(openstack_compute_instance_v2.this.user_data, "listen 8082;") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location = / { return 301 https://$host/whoami$is_args$args; }") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location ^~ /__ugw_https_root/ { return 404; }") &&
+      !strcontains(openstack_compute_instance_v2.this.user_data, "listen 8084;")
+    )
+    error_message = "The HTTPS fallback must redirect only the root and reject other paths."
   }
 }
 
@@ -92,16 +130,21 @@ run "monitoring_memory_settings" {
     flavor_id  = "flavor"
     networks   = {}
     user_data = templatefile("../cloud-init/siem.yaml.tftpl", {
-      hostname        = "siem"
-      app1_ip         = "10.10.20.11"
-      app2_ip         = "10.10.20.12"
-      ssh_public_keys = ["ssh-ed25519 example key"]
+      hostname                   = "siem"
+      app1_ip                    = "10.10.20.11"
+      app2_ip                    = "10.10.20.12"
+      siem_ip                    = "10.10.30.12"
+      domain                     = "example.com"
+      grafana_admin_password_b64 = base64encode("test-grafana-password")
+      ssh_public_keys            = ["ssh-ed25519 example key"]
     })
   }
 
   assert {
     condition = (
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.mem_limit == "1g" &&
+      contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.ports, "10.10.30.12:3000:3000") &&
+      contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.environment, "GF_SERVER_ROOT_URL=https://example.com/grafana/") &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.memswap_limit == "1536m" &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.mem_limit == "512m" &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.memswap_limit == "768m" &&
@@ -109,6 +152,24 @@ run "monitoring_memory_settings" {
       contains(yamldecode(openstack_compute_instance_v2.this.user_data).runcmd, "sysctl -p /etc/sysctl.d/99-monitoring.conf")
     )
     error_message = "Monitoring must configure the tested container memory and swappiness limits."
+  }
+
+  assert {
+    condition = (
+      anytrue([for command in yamldecode(openstack_compute_instance_v2.this.user_data).runcmd :
+        strcontains(command, "https://grafana.com/api/dashboards/1860/revisions/latest/download") &&
+        strcontains(command, "victoriametrics") &&
+        strcontains(command, "node-exporter-full.json")
+      ]) &&
+      anytrue([for command in yamldecode(openstack_compute_instance_v2.this.user_data).runcmd :
+        strcontains(command, base64encode("test-grafana-password")) &&
+        strcontains(command, "if [ ! -f /opt/monitoring/.env ]")
+      ]) &&
+      anytrue([for file in yamldecode(openstack_compute_instance_v2.this.user_data).write_files :
+        file.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"
+      ])
+    )
+    error_message = "Monitoring must provision both dashboards and initialize Grafana from the supplied password without overwriting an existing .env."
   }
 }
 
@@ -151,11 +212,11 @@ run "test_environment" {
 
   assert {
     condition = (
-      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "#cloud-config\n") &&
-      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).hostname == "siem" &&
-      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).packages, "docker-compose-v2") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.11:9100") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.12:9100")
+      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "#cloud-config\n") &&
+      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).hostname == "siem" &&
+      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).packages, "docker-compose-v2") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.11:9100") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.12:9100")
     )
     error_message = "Monitoring cloud-init must render a valid SIEM stack with app1 and app2 scrape targets."
   }
