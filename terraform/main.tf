@@ -4,9 +4,9 @@ locals {
     trimspace(file("${path.root}/../keys/${name}"))
   ]
   ugw_init = merge(var.ugw_init, {
-    wan_ip      = selectel_vpc_public_port_v1.router_wan.ip_address
-    wan_prefix  = split("/", selectel_vpc_public_port_v1.router_wan.subnet)[1]
-    wan_gateway = selectel_vpc_public_port_v1.router_wan.gateway
+    wan_ip      = data.terraform_remote_state.public_ip.outputs.router_wan.ip_address
+    wan_prefix  = split("/", data.terraform_remote_state.public_ip.outputs.router_wan.subnet)[1]
+    wan_gateway = data.terraform_remote_state.public_ip.outputs.router_wan.gateway
   })
 }
 
@@ -18,16 +18,20 @@ module "network" {
   cidr = each.value.cidr
 }
 
-data "openstack_networking_secgroup_v2" "default" {
-  name = var.wan.security_group
-}
-
-resource "selectel_vpc_public_port_v1" "router_wan" {
-  project_id  = local.cloud.auth.project_id
-  region      = local.cloud.region_name
-  description = var.wan.description
-
-  security_group_ids = [data.openstack_networking_secgroup_v2.default.id]
+data "terraform_remote_state" "public_ip" {
+  backend   = "s3"
+  workspace = terraform.workspace
+  config = {
+    bucket                      = "torvalds-teraform-state"
+    key                         = "case/public-ip/terraform.tfstate"
+    region                      = "ru-3"
+    endpoints                   = { s3 = "https://s3.ru-3.storage.selcloud.ru" }
+    skip_region_validation      = true
+    skip_credentials_validation = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+    skip_metadata_api_check     = true
+  }
 }
 
 data "openstack_compute_flavor_v2" "vm" {
@@ -46,7 +50,7 @@ module "compute" {
   image_visibility   = each.value.image_visibility
   zone               = each.value.zone
   flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
-  default_gateway_ip = each.value.wan ? selectel_vpc_public_port_v1.router_wan.ip_address : null
+  default_gateway_ip = each.value.wan ? data.terraform_remote_state.public_ip.outputs.router_wan.ip_address : null
   network_order      = each.value.network_order
   user_data = each.value.user_data_template == null ? each.value.user_data : templatefile(
     each.value.user_data_template.path,
@@ -71,8 +75,8 @@ module "compute" {
     each.value.wan ? {
       wan = {
         type       = "existing"
-        port_id    = selectel_vpc_public_port_v1.router_wan.id
-        network_id = selectel_vpc_public_port_v1.router_wan.network_id
+        port_id    = data.terraform_remote_state.public_ip.outputs.router_wan.id
+        network_id = data.terraform_remote_state.public_ip.outputs.router_wan.network_id
       }
     } : {}
   )
@@ -92,7 +96,7 @@ module "ugw" {
   image_visibility   = each.value.image_visibility
   zone               = each.value.zone
   flavor_id          = data.openstack_compute_flavor_v2.vm[each.key].id
-  default_gateway_ip = selectel_vpc_public_port_v1.router_wan.ip_address
+  default_gateway_ip = data.terraform_remote_state.public_ip.outputs.router_wan.ip_address
   network_order      = each.value.network_order
   user_data = each.value.user_data_template == null ? each.value.user_data : templatefile(
     each.value.user_data_template.path,
@@ -112,8 +116,8 @@ module "ugw" {
     {
       wan = {
         type       = "existing"
-        port_id    = selectel_vpc_public_port_v1.router_wan.id
-        network_id = selectel_vpc_public_port_v1.router_wan.network_id
+        port_id    = data.terraform_remote_state.public_ip.outputs.router_wan.id
+        network_id = data.terraform_remote_state.public_ip.outputs.router_wan.network_id
       }
     }
   )
@@ -124,7 +128,7 @@ resource "terraform_data" "ugw_bootstrap" {
 
   triggers_replace = [
     each.value.server_id,
-    selectel_vpc_public_port_v1.router_wan.ip_address,
+    data.terraform_remote_state.public_ip.outputs.router_wan.ip_address,
     filesha256("${path.root}/../scripts/ugw-bootstrap.py"),
     var.vms["app1"].networks["dmz"].fixed_ip,
     var.vms["app2"].networks["dmz"].fixed_ip,
@@ -139,7 +143,7 @@ resource "terraform_data" "ugw_bootstrap" {
   provisioner "local-exec" {
     command = "python3 ../scripts/ugw-bootstrap.py"
     environment = {
-      UGW_HOST     = selectel_vpc_public_port_v1.router_wan.ip_address
+      UGW_HOST     = data.terraform_remote_state.public_ip.outputs.router_wan.ip_address
       UGW_PASSWORD = var.ugw_init.admin_password
       APP1_IP      = var.vms["app1"].networks["dmz"].fixed_ip
       APP2_IP      = var.vms["app2"].networks["dmz"].fixed_ip

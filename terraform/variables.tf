@@ -4,13 +4,6 @@ variable "networks" {
   }))
 }
 
-variable "wan" {
-  type = object({
-    description    = string
-    security_group = string
-  })
-}
-
 variable "ugw_init" {
   description = "UGW initialization values; they will be stored in Terraform state and instance user data."
   sensitive   = true

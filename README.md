@@ -2,7 +2,7 @@
 
 ### Terraform: тестовое окружение
 
-Перед первым запуском подготовьте локальные секреты (они добавлены в `terraform/.gitignore` и не попадают в Git):
+Перед первым запуском подготовьте локальные секреты (они добавлены в корневой `.gitignore` и не попадают в Git):
 
 1. Авторизация в Selectel: положите `clouds.yml` в `terraform/clouds.yml` или `~/.config/openstack/clouds.yml`.
 2. Пароль администратора UserGate NGFW (`Admin`): скопируйте шаблон и впишите свой пароль:
@@ -11,7 +11,57 @@
    ```
    Заполните все поля `ugw_init` и список `admin_ips`.
 
-Из каталога `terraform/`:
+Оба state хранятся в S3 Selectel; настройте учётные данные S3 для Terraform и
+доступ к бакету до `terraform init`. Сначала создайте публичный порт в
+отдельном state. Для локального
+`terraform/clouds.yml` переменная ниже нужна также провайдеру OpenStack;
+если используется файл в домашнем каталоге, её можно не задавать:
+
+```bash
+cd terraform/public-ip
+export OS_CLIENT_CONFIG_FILE=../clouds.yml
+terraform init
+terraform workspace new test
+terraform apply -var-file=test.tfvars
+unset OS_CLIENT_CONFIG_FILE
+cd ..
+```
+
+Для уже существующего порта **не выполняйте первый apply до импорта**.
+Остановите другие запуски Terraform для обоих state и сделайте их резервные
+копии в защищённом месте: state может содержать секреты. Если прежний state
+ещё локальный, сначала перенесите его в S3 с помощью `terraform init`.
+Выберите workspace `test` в обоих каталогах. Из `terraform/` узнайте ID порта:
+
+```bash
+terraform state show selectel_vpc_public_port_v1.router_wan
+```
+
+Из `terraform/public-ip/` импортируйте этот ID в новый state. Для импорта
+также задайте переменные `INFRA_PROJECT_ID` и `INFRA_REGION` из `clouds.yml`:
+
+```bash
+terraform import -var-file=test.tfvars selectel_vpc_public_port_v1.router_wan <ID_ПОРТА>
+terraform plan -var-file=test.tfvars
+terraform apply -var-file=test.tfvars
+```
+
+План не должен предлагать замену порта. Apply запишет outputs нового state.
+Затем из `terraform/` удалите только прежнюю запись из state (не сам порт):
+
+```bash
+terraform state rm selectel_vpc_public_port_v1.router_wan
+terraform plan -var-file=environments/test/networks.tfvars -var-file=environments/test/compute.tfvars
+```
+
+Проверьте, что план не создаёт и не заменяет публичный порт, прежде чем
+продолжить. До `state rm` порт временно числится в обоих state: не запускайте
+другие применения в этот промежуток. Если `clouds.yml` лежит в `terraform/`,
+перед командами из `terraform/public-ip/` задайте
+`OS_CLIENT_CONFIG_FILE=../clouds.yml`, а при возвращении в `terraform/`
+снимите переменную.
+
+После этого из каталога `terraform/`:
 
 ```bash
 terraform init
@@ -23,6 +73,12 @@ terraform apply -var-file=environments/test/networks.tfvars -var-file=environmen
 При первом запуске вместо `terraform workspace select test` выполните
 `terraform workspace new test`. Workspace хранит отдельный state, но не
 выбирает `.tfvars` автоматически.
+
+Имена workspace в обоих каталогах должны совпадать. Обычные изменения и
+`terraform destroy` основного стенда не удаляют публичный порт; его отдельный
+state необходимо сохранять. `prevent_destroy` защищает порт от случайного
+удаления или замены в его конфигурации. Изменения `wan` вносите в
+`terraform/public-ip/test.tfvars` и применяйте отдельно.
 
 Новый workspace имеет пустой state. Если ресурсы уже существуют, перед
 применением потребуется миграция state и адресов модулей; иначе Terraform

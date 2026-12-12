@@ -10,6 +10,21 @@ mock_provider "selectel" {
   }
 }
 
+override_data {
+  target = data.terraform_remote_state.public_ip
+  values = {
+    outputs = {
+      router_wan = {
+        id         = "public-port"
+        network_id = "public-network"
+        ip_address = "192.0.2.2"
+        subnet     = "192.0.2.0/24"
+        gateway    = "192.0.2.1"
+      }
+    }
+  }
+}
+
 variables {
   admin_ips = ["0.0.0.0/0"]
   ugw_init = {
