@@ -167,7 +167,7 @@ Terraform запускает `scripts/ugw-bootstrap.py` после создан�
 при перестановке или вставке правил может потребоваться изменить порядок в UserGate.
 Для NAT включена запись событий, включая начало сессии.
 Список `admin_ips` задаётся в `terraform/secrets.auto.tfvars`; временное
-значение `0.0.0.0/0` не ограничивает доступ к bastion и Linux-dash.
+значение `0.0.0.0/0` не ограничивает доступ к bastion, Linux-dash и Grafana.
 Адрес SIEM задаётся переменной `siem_ip` (по умолчанию `10.10.30.12`).
 Правила межсетевого экрана разрешают `UDP 514` (syslog) из DMZ на SIEM, `TCP 9100` (`prometheus-node-exporter`) с SIEM на `app1`/`app2` и `TCP 9113` (`prometheus-nginx-exporter`) с SIEM на `app1`; экспорт журналов самого UGW по syslog настраивается отдельно.
 Общий домен сервисов задаётся через `domain`. При наличии
@@ -176,6 +176,14 @@ Terraform запускает `scripts/ugw-bootstrap.py` после создан�
 самоподписанный сертификат для публичного IP; при отсутствии одного из двух
 файлов bootstrap завершится с ошибкой. HTTP перенаправляется на HTTPS через nginx
 на app1 (порт 8082). Проверка TLS-сертификата API отключена.
+
+На внешнем домене UserGate публикует `/whoami` для всех, `/dash/` и
+`/grafana/` — только для `admin_ips`. Linux-dash дополнительно защищён Basic
+Auth; задайте `dash_username` и `dash_password` в `terraform/secrets.auto.tfvars`.
+Прямой DNAT на порт 8081 удаляется скриптом после проверки его параметров.
+Пароль Basic Auth передаётся в cloud-init в кодировке base64 и хранится в
+Terraform state и метаданных VM: ограничьте доступ к ним. На app1 хранится
+только хеш пароля. Изменение user-data может пересоздать VM.
 
 Сертификат Let's Encrypt для `topit-torvalds.dynv6.net` выпущен на SIEM.
 Автоматическое продление пока не настроено: стандартный таймер Certbot не
@@ -209,14 +217,14 @@ API на WAN увеличивает риск атак, поэтому огран
 
 ### Мониторинг и сбор логов (`monitoring` / `siem`)
 
-ВМ `monitoring` (hostname `siem`, IP `10.10.30.12`, сеть `MGMT`) настраивается шаблоном `cloud-init/siem.yaml.tftpl` и разворачивает стек наблюдаемости (Docker Compose V2, все веб-порты привязаны к `127.0.0.1` и не открыты наружу):
+ВМ `monitoring` (hostname `siem`, IP `10.10.30.12`, сеть `MGMT`) настраивается шаблоном `cloud-init/siem.yaml.tftpl` и разворачивает стек наблюдаемости. Grafana доступна также на MGMT-адресе; остальные веб-порты привязаны к `127.0.0.1`:
 
 | Компонент | Версия / пакет | Порт | Назначение |
 |---|---|---|---|
 | **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.157.0` | `127.0.0.1:8428` | Хранение и сбор Prometheus-метрик (`-promscrape.config`), ретеншен 14 дней, лимит кэша `256MB` |
 | **Loki** | `grafana/loki:3.7.11` | `127.0.0.1:3100` | Хранение логов (TSDB `v13`, локальная ФС), ретеншен 7 дней |
 | **Grafana Alloy** | `grafana/alloy:v1.22.0` | `127.0.0.1:12345` | Чтение `/var/log/remote/*.log` и отправка в Loki (`job="syslog"`) |
-| **Grafana** | `grafana/grafana:13.3.2` | `127.0.0.1:3000` | Веб-интерфейс, преднастроенные источники `VictoriaMetrics` (Prometheus) и `Loki`, дашборд `Lab Overview` |
+| **Grafana** | `grafana/grafana:13.3.2` | `127.0.0.1:3000`, `10.10.30.12:3000` | Веб-интерфейс, преднастроенные источники `VictoriaMetrics` (Prometheus) и `Loki`, дашборд `Lab Overview` |
 | **rsyslog** | системный пакет | `UDP 514` | Приём удалённых syslog-сообщений в `/var/log/remote/<IP>.log` (ротация 7 дней) |
 | **node-exporter** | `prometheus-node-exporter` | `TCP 9100` | Метрики самого хоста `siem` |
 
@@ -231,13 +239,14 @@ API на WAN увеличивает риск атак, поэтому огран
 
 #### Доступ к Grafana
 
-Все сервисы мониторинга слушают только `127.0.0.1` на `siem`. Для доступа из браузера откройте SSH-туннель через `bastion`:
+Grafana доступна на внешнем домене по пути `/grafana/` с адресов из `admin_ips`
+и требует входа в саму Grafana. Для локального доступа можно открыть SSH-туннель:
 
 ```bash
 ssh -J ops@<UGW_PUBLIC_IP>:2222 -L 3000:127.0.0.1:3000 ops@10.10.30.12
 ```
 
-После этого откройте `http://127.0.0.1:3000`. Логин — `admin`, пароль генерируется случайно при первом запуске ВМ (не хранится в Git и Terraform state); посмотреть его можно на `siem`:
+Логин — `admin`, пароль генерируется случайно при первом запуске ВМ (не хранится в Git и Terraform state); посмотреть его можно на `siem`:
 
 ```bash
 sudo cat /opt/monitoring/.env
@@ -251,9 +260,9 @@ sudo cat /opt/monitoring/.env
 
 #### Что проверяется
 
-- Доступность панели `Linux-dash` по `http://<UGW_PUBLIC_IP>/` с переходом по редиректу на `https://` (`curl -skL`, итоговый HTTP `200`).
-- Работу `whoami` на порту `8081` и передачу клиентских заголовков (`RemoteAddr` / `X-Forwarded-For`).
-- Закрытие портов `22` и `8001` (консоль `ugw`) на внешнем интерфейсе.
+- Доступность панели `Linux-dash` по `https://<DOMAIN>/dash/` с Basic Auth.
+- Работу `whoami` по `https://<DOMAIN>/whoami` (`RemoteAddr` / `X-Forwarded-For`).
+- Закрытие портов `22`, `8001` (консоль `ugw`) и `8081` на внешнем интерфейсе.
 - SSH-доступ к хосту `bastion` по DNAT (порт `BASTION_PORT`, по умолчанию `2222`).
 - Доступ к `app1` и статус контейнера `whoami` на `app2` через `ProxyJump`.
 - Наличие собственных тестовых запросов (`trace=<id>`) в JSON-логе Nginx на `app1` (`/var/log/nginx/lab_access.json`, поля `remote`, `xff`, `status`, `rt`) и в логах контейнера `whoami` на `app2` (`docker logs whoami`).
@@ -268,7 +277,7 @@ sudo cat /opt/monitoring/.env
 
 ```bash
 chmod +x tests/check.sh
-UGW_PUBLIC_IP=203.0.113.10 BASTION_PORT=22022 ./tests/check.sh
+UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD='<пароль>' ./tests/check.sh
 ```
 Необязательные переменные окружения:
 - `BASTION_PORT` — порт DNAT для SSH до бастиона (по умолчанию `2222`).

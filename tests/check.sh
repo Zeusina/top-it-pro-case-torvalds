@@ -2,6 +2,9 @@
 set -u
 
 PUB_IP="${UGW_PUBLIC_IP:?Не задана переменная UGW_PUBLIC_IP}"
+DOMAIN="${DOMAIN:?Не задана переменная DOMAIN}"
+DASH_USERNAME="${DASH_USERNAME:?Не задана переменная DASH_USERNAME}"
+DASH_PASSWORD="${DASH_PASSWORD:?Не задана переменная DASH_PASSWORD}"
 BASTION_SSH_PORT="${BASTION_PORT:-2222}"
 APP1_IP="${APP1_IP:-10.10.20.11}"
 APP2_IP="${APP2_IP:-10.10.20.12}"
@@ -31,7 +34,7 @@ ssh_via_bastion() {
 
 check_linux_dash() {
   local http_code
-  http_code="$(curl -skL -o /dev/null -w '%{http_code}' -m 5 "http://${PUB_IP}/?trace=${TRACE_ID}")"
+  http_code="$(printf 'header = "Authorization: Basic %s"\n' "$(printf '%s:%s' "$DASH_USERNAME" "$DASH_PASSWORD" | base64 -w0)" | curl -sS -K - -L -o /dev/null -w '%{http_code}' -m 10 "https://${DOMAIN}/dash/?trace=${TRACE_ID}")"
 
   if [[ "$http_code" == "200" ]]; then
     log_ok "панель Linux-dash через ugw (trace=${TRACE_ID})"
@@ -41,7 +44,7 @@ check_linux_dash() {
 }
 
 check_whoami_http() {
-  if curl -fsS -m 5 "http://${PUB_IP}:8081/?trace=${TRACE_ID}" | grep -iqE 'RemoteAddr|X-Forwarded-For'; then
+  if curl -fsS -m 10 "https://${DOMAIN}/whoami?trace=${TRACE_ID}" | grep -iqE 'RemoteAddr|X-Forwarded-For'; then
     log_ok "whoami: адрес и заголовки (trace=${TRACE_ID})"
   else
     log_fail "whoami"
@@ -74,7 +77,7 @@ check_bastion_ssh() {
 }
 
 check_app1_proxyjump() {
-  if ssh_via_bastion "$APP1_IP" 'curl -fsS -o /dev/null localhost'; then
+  if ssh_via_bastion "$APP1_IP" 'curl -fsS -o /dev/null localhost/dash'; then
     log_ok "app1 доступен через ProxyJump"
   else
     log_fail "ProxyJump до app1"
@@ -141,7 +144,7 @@ check_siem_health() {
     "VictoriaMetrics|curl -fsS -m 5 http://127.0.0.1:8428/health | grep -qi '^OK'"
     "Loki|curl -fsS -m 5 http://127.0.0.1:3100/ready | grep -qi '^ready'"
     "Alloy|curl -fsS -m 5 http://127.0.0.1:12345/-/ready >/dev/null"
-    "Grafana|curl -fsS -m 5 http://127.0.0.1:3000/api/health | grep -q '\"database\"'"
+    "Grafana|curl -fsS -m 5 http://127.0.0.1:3000/grafana/api/health | grep -q '\"database\"'"
   )
 
   for entry in "${checks[@]}"; do
@@ -246,6 +249,7 @@ main() {
   check_whoami_http
   check_port_closed 22 "порт 22 закрыт" "порт 22 открыт снаружи"
   check_port_closed 8001 "консоль ugw закрыта" "консоль ugw открыта снаружи"
+  check_port_closed 8081 "прямой порт whoami закрыт" "прямой порт whoami открыт снаружи"
   check_bastion_ssh
   check_app1_proxyjump
   check_whoami_container

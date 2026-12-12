@@ -32,7 +32,10 @@ assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule"
 rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
-assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-dnat-whoami", "iac-snat"]
+assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-snat"]
+assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https"]
+assert rules["reverse"][1]["src_ips"] == []
+assert all(rule["src_ips"] == "$admin_addresses" for rule in rules["reverse"][2:])
 assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
 with tempfile.TemporaryDirectory() as directory:
     config = Path(directory) / "rules.json"

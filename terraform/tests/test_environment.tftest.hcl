@@ -26,8 +26,10 @@ override_data {
 }
 
 variables {
-  domain    = "example.com"
-  admin_ips = ["0.0.0.0/0"]
+  domain        = "example.com"
+  dash_username = "admin"
+  dash_password = "test-password-12345"
+  admin_ips     = ["0.0.0.0/0"]
   ugw_init = {
     admin_password     = "test-password"
     license_pin        = "test-pin"
@@ -54,7 +56,7 @@ run "cloud_init" {
     zone       = "ru-3b"
     flavor_id  = "flavor"
     networks   = {}
-    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", siem_ip = "10.10.30.12", ssh_public_keys = ["ssh-ed25519 example key"] })
+    user_data  = templatefile("../cloud-init/app1.yaml.tftpl", { hostname = "app", siem_ip = "10.10.30.12", ssh_public_keys = ["ssh-ed25519 example key"], dash_username = "admin", dash_password_b64 = base64encode("test-password-12345") })
   }
 
   assert {
@@ -65,6 +67,15 @@ run "cloud_init" {
   assert {
     condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[1].ssh_authorized_keys == ["ssh-ed25519 example key"]
     error_message = "The app1 cloud-init must contain the supplied SSH keys."
+  }
+
+  assert {
+    condition = (
+      strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic \"Linux-dash\";") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location /dash/") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic_user_file /etc/nginx/.dash-htpasswd;")
+    )
+    error_message = "Linux-dash must require Basic Auth on its subpath."
   }
 }
 
@@ -111,6 +122,8 @@ run "monitoring_memory_settings" {
       hostname        = "siem"
       app1_ip         = "10.10.20.11"
       app2_ip         = "10.10.20.12"
+      siem_ip         = "10.10.30.12"
+      domain          = "example.com"
       ssh_public_keys = ["ssh-ed25519 example key"]
     })
   }
@@ -118,6 +131,8 @@ run "monitoring_memory_settings" {
   assert {
     condition = (
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.mem_limit == "1g" &&
+      contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.ports, "10.10.30.12:3000:3000") &&
+      contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.environment, "GF_SERVER_ROOT_URL=https://example.com/grafana/") &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.memswap_limit == "1536m" &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.mem_limit == "512m" &&
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.memswap_limit == "768m" &&
@@ -167,11 +182,11 @@ run "test_environment" {
 
   assert {
     condition = (
-      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "#cloud-config\n") &&
-      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).hostname == "siem" &&
-      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).packages, "docker-compose-v2") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.11:9100") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.12:9100")
+      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "#cloud-config\n") &&
+      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip }))).hostname == "siem" &&
+      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip }))).packages, "docker-compose-v2") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "10.10.20.11:9100") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "10.10.20.12:9100")
     )
     error_message = "Monitoring cloud-init must render a valid SIEM stack with app1 and app2 scrape targets."
   }

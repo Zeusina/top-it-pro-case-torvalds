@@ -430,8 +430,11 @@ write_files:
             - GF_USERS_ALLOW_SIGN_UP=false
             - GF_ANALYTICS_REPORTING_ENABLED=false
             - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+            - GF_SERVER_ROOT_URL=https://${domain}/grafana/
+            - GF_SERVER_SERVE_FROM_SUB_PATH=true
           ports:
             - "127.0.0.1:3000:3000"
+            - "${siem_ip}:3000:3000"
           volumes:
             - /opt/monitoring/data/grafana:/var/lib/grafana
             - /opt/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

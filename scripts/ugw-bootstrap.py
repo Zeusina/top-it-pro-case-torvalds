@@ -36,6 +36,8 @@ RULE_REFS = {
     "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "bastion_addr", "app1_addr", "app2_addr",
     "public_addr", "siem_addr", "admin_addresses", "bastion", "app2", "ssh_port",
     "redirect_backend", "backend", "certificate", "ssl_profile", "public_path", "app1_path",
+    "grafana", "whoami_backend", "grafana_backend", "whoami_path", "grafana_path", "dash_path",
+    "app2_path", "siem_grafana_path",
 }
 
 
@@ -77,18 +79,19 @@ def load_rules(path=RULES_PATH):
             check_refs(rule)
     sample_refs = {name: 1 for name in RULE_REFS}
     sample_refs.update({name: ["service", 1] for name in (
-        "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter"
+        "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "grafana"
     )})
     sample_refs.update({name: ["list_id", 1] for name in (
         "bastion_addr", "app1_addr", "app2_addr", "public_addr", "siem_addr"
     )})
     sample_refs.update(admin_addresses=[], bastion="192.0.2.1", app2="192.0.2.2",
-                       public_path="192.0.2.3/", app1_path="192.0.2.2/")
-    phase_refs = {
-        "firewall": RULE_REFS - {"backend", "redirect_backend", "certificate", "ssl_profile", "public_path", "app1_path"},
-        "nat": RULE_REFS - {"backend", "redirect_backend", "certificate", "ssl_profile", "public_path", "app1_path"},
-        "reverse": RULE_REFS,
-    }
+                       public_path="192.0.2.3/", app1_path="192.0.2.2/", whoami_path="example.com/whoami",
+                       grafana_path="example.com/grafana", dash_path="example.com/dash",
+                       app2_path="192.0.2.2/", siem_grafana_path="192.0.2.1/grafana")
+    reverse_only = {"backend", "redirect_backend", "whoami_backend", "grafana_backend", "certificate",
+                    "ssl_profile", "public_path", "app1_path", "whoami_path", "grafana_path", "dash_path",
+                    "app2_path", "siem_grafana_path"}
+    phase_refs = {"firewall": RULE_REFS - reverse_only, "nat": RULE_REFS - reverse_only, "reverse": RULE_REFS}
     def references(value):
         if isinstance(value, str) and value.startswith("$"):
             return {value[1:]}
@@ -477,6 +480,13 @@ def configure(api, config):
     ssh_port = int(os.getenv("BASTION_PORT", "2222"))
     if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 8001, 8081, 4040, 4443):
         raise ValueError("Invalid bastion port")
+    legacy = api.find("nat", "iac-dnat-whoami")
+    if legacy:
+        if (legacy.get("action") != "port_mapping" or legacy.get("target_ip") != app2 or
+                legacy.get("port_mappings") != [{"proto": "tcp", "src_port": 8081, "dst_port": 8081}] or
+                legacy.get("description") != "Managed by bootstrap"):
+            raise RuntimeError("The legacy whoami DNAT was modified; remove it manually")
+        api.call("v1.traffic.rule.delete", legacy["id"])
     expected = {kind: [rule["name"] for rule in rules] for kind, rules in config.items()}
     for kind, names in expected.items():
         for rule in api.rows(kind):
@@ -496,8 +506,8 @@ def configure(api, config):
             "protocols": [{"proto": protocol, "port": str(port), "source_port": ""}],
         })
         return ["service", ident]
-    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect, node_exporter, nginx_exporter = [service(proto, port) for proto, port in (
-        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082), ("tcp", 9100), ("tcp", 9113)
+    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect, node_exporter, nginx_exporter, grafana = [service(proto, port) for proto, port in (
+        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082), ("tcp", 9100), ("tcp", 9113), ("tcp", 3000)
     )]
     m, d, w = [by_name[name]["id"] for name in ("Management", "DMZ", "Untrusted")]
     def fw(name, src, dst, services, src_ips=(), dst_ips=(), action="accept"):
@@ -514,15 +524,16 @@ def configure(api, config):
                     scenario_rule_id=False, **extra)
     refs = dict(mgmt=m, dmz=d, wan=w, ssh=ssh, http=http, https=https, dns=dns, dns_tcp=dns_tcp,
                 whoami=whoami, ssh_external=ssh_external, syslog=syslog, redirect=redirect,
-                node_exporter=node_exporter, nginx_exporter=nginx_exporter,
+                node_exporter=node_exporter, nginx_exporter=nginx_exporter, grafana=grafana,
                 bastion_addr=bastion_addr, app1_addr=a1, app2_addr=a2, public_addr=public_addr,
                 siem_addr=siem_addr, admin_addresses=admin_addresses, bastion=bastion, app2=app2,
                 ssh_port=ssh_port)
-    for spec in config["firewall"]:
+    for index, spec in enumerate(config["firewall"]):
         rule = fw(**resolve_rule(spec, refs))
         if rule["name"] in ("iac-siem-node-exporter", "iac-siem-nginx-exporter"):
             ensure_exporter_before_deny(api, rule)
-        deny = api.find("firewall", "iac-deny-all") if rule["name"] != "iac-deny-all" else None
+        deny = next((found for next_spec in config["firewall"][index + 1:]
+                     if (found := api.find("firewall", next_spec["name"]))), None)
         if rule["name"] in ("iac-siem-node-exporter", "iac-siem-nginx-exporter"):
             deny = api.find("firewall", "iac-deny-dmz-mgmt") or deny
         api.ensure("firewall", rule, position=deny["position"] if deny else None)
@@ -530,6 +541,8 @@ def configure(api, config):
         api.ensure("nat", nat(**resolve_rule(spec, refs)))
     backend = api.ensure("backend", dict(name="iac-linuxdash-backend", description="Managed by bootstrap", address=app1, port=80))
     redirect_backend = api.ensure("backend", dict(name="iac-linuxdash-redirect", description="Managed by bootstrap", address=app1, port=8082))
+    whoami_backend = api.ensure("backend", dict(name="iac-whoami-backend", description="Managed by bootstrap", address=app2, port=8081))
+    grafana_backend = api.ensure("backend", dict(name="iac-grafana-backend", description="Managed by bootstrap", address=siem, port=3000))
     domain = os.getenv("DOMAIN", "")
     cert_dir = Path(__file__).resolve().parent.parent / "certs"
     certificate = ensure_domain_certificate(api, domain, cert_dir / "fullchain.pem", cert_dir / "privkey.pem") if domain else None
@@ -539,11 +552,15 @@ def configure(api, config):
     ssl_profile = api.call("v2.settings.get.params", ["web_console_ssl_profile_id"])["web_console_ssl_profile_id"]
     if not ssl_profile:
         raise RuntimeError("The web console SSL profile is not configured")
-    refs.update(backend=backend, redirect_backend=redirect_backend, certificate=certificate,
-                ssl_profile=ssl_profile, public_path=hostname + "/", app1_path=app1 + "/")
+    refs.update(backend=backend, redirect_backend=redirect_backend, whoami_backend=whoami_backend,
+                grafana_backend=grafana_backend, certificate=certificate, ssl_profile=ssl_profile,
+                public_path=hostname + "/", app1_path=app1 + "/dash", app2_path=app2,
+                whoami_path=hostname + "/whoami", grafana_path=hostname + "/grafana",
+                dash_path=hostname + "/dash", siem_grafana_path=siem + "/grafana")
     for spec in config["reverse"]:
+        next_rule = api.find("reverse", "iac-linuxdash-https") if spec["name"] in ("iac-whoami-https", "iac-grafana-https") else None
         api.ensure("reverse", {"description": "Managed by bootstrap", "enabled": True, "users": [],
-                               **resolve_rule(spec, refs)})
+                               **resolve_rule(spec, refs)}, position=next_rule["position"] if next_rule else None)
     for kind, names in expected.items():
         actual = [row["name"] for row in api.rows(kind) if row.get("enabled", True)]
         if actual != names:

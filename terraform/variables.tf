@@ -14,6 +14,23 @@ variable "domain" {
   }
 }
 
+variable "dash_username" {
+  type = string
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]{1,64}$", var.dash_username))
+    error_message = "dash_username must contain only letters, digits, dot, underscore or hyphen."
+  }
+}
+
+variable "dash_password" {
+  type      = string
+  sensitive = true
+  validation {
+    condition     = length(var.dash_password) >= 16 && !strcontains(var.dash_password, "\n") && !strcontains(var.dash_password, "\r")
+    error_message = "dash_password must be at least 16 characters and contain no newline."
+  }
+}
+
 variable "ugw_init" {
   description = "UGW initialization values; they will be stored in Terraform state and instance user data."
   sensitive   = true
