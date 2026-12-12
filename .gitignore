@@ -1,2 +1,12 @@
 /.terraform.d/
 /keys/
+
+/terraform/**/clouds.yml
+/terraform/**/.terraform
+/terraform/**/*.tfstate*
+/terraform/**/*.secret.tfvars
+/terraform/**/secrets.auto.tfvars
+/terraform/**/*.auto.tfvars
+/terraform/**/*secrets*.tfvars
+
+/.vscode/*
