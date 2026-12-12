@@ -31,6 +31,16 @@ variable "dash_password" {
   }
 }
 
+variable "grafana_admin_password" {
+  description = "Initial Grafana admin password; stored in Terraform state and VM user data."
+  type        = string
+  sensitive   = true
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,128}$", var.grafana_admin_password))
+    error_message = "grafana_admin_password must be 16-128 letters, digits, underscores or hyphens."
+  }
+}
+
 variable "ugw_init" {
   description = "UGW initialization values; they will be stored in Terraform state and instance user data."
   sensitive   = true

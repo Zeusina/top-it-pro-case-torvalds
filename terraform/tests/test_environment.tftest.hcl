@@ -26,10 +26,11 @@ override_data {
 }
 
 variables {
-  domain        = "example.com"
-  dash_username = "admin"
-  dash_password = "test-password-12345"
-  admin_ips     = ["0.0.0.0/0"]
+  domain                 = "example.com"
+  grafana_admin_password = "test-grafana-password"
+  dash_username          = "admin"
+  dash_password          = "test-password-12345"
+  admin_ips              = ["0.0.0.0/0"]
   ugw_init = {
     admin_password     = "test-password"
     license_pin        = "test-pin"
@@ -129,12 +130,13 @@ run "monitoring_memory_settings" {
     flavor_id  = "flavor"
     networks   = {}
     user_data = templatefile("../cloud-init/siem.yaml.tftpl", {
-      hostname        = "siem"
-      app1_ip         = "10.10.20.11"
-      app2_ip         = "10.10.20.12"
-      siem_ip         = "10.10.30.12"
-      domain          = "example.com"
-      ssh_public_keys = ["ssh-ed25519 example key"]
+      hostname                   = "siem"
+      app1_ip                    = "10.10.20.11"
+      app2_ip                    = "10.10.20.12"
+      siem_ip                    = "10.10.30.12"
+      domain                     = "example.com"
+      grafana_admin_password_b64 = base64encode("test-grafana-password")
+      ssh_public_keys            = ["ssh-ed25519 example key"]
     })
   }
 
@@ -150,6 +152,24 @@ run "monitoring_memory_settings" {
       contains(yamldecode(openstack_compute_instance_v2.this.user_data).runcmd, "sysctl -p /etc/sysctl.d/99-monitoring.conf")
     )
     error_message = "Monitoring must configure the tested container memory and swappiness limits."
+  }
+
+  assert {
+    condition = (
+      anytrue([for command in yamldecode(openstack_compute_instance_v2.this.user_data).runcmd :
+        strcontains(command, "https://grafana.com/api/dashboards/1860/revisions/latest/download") &&
+        strcontains(command, "victoriametrics") &&
+        strcontains(command, "node-exporter-full.json")
+      ]) &&
+      anytrue([for command in yamldecode(openstack_compute_instance_v2.this.user_data).runcmd :
+        strcontains(command, base64encode("test-grafana-password")) &&
+        strcontains(command, "if [ ! -f /opt/monitoring/.env ]")
+      ]) &&
+      anytrue([for file in yamldecode(openstack_compute_instance_v2.this.user_data).write_files :
+        file.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"
+      ])
+    )
+    error_message = "Monitoring must provision both dashboards and initialize Grafana from the supplied password without overwriting an existing .env."
   }
 }
 
@@ -192,11 +212,11 @@ run "test_environment" {
 
   assert {
     condition = (
-      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "#cloud-config\n") &&
-      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip }))).hostname == "siem" &&
-      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip }))).packages, "docker-compose-v2") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "10.10.20.11:9100") &&
-      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip })), "10.10.20.12:9100")
+      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "#cloud-config\n") &&
+      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).hostname == "siem" &&
+      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") }))).packages, "docker-compose-v2") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.11:9100") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"], domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode("test-grafana-password") })), "10.10.20.12:9100")
     )
     error_message = "Monitoring cloud-init must render a valid SIEM stack with app1 and app2 scrape targets."
   }

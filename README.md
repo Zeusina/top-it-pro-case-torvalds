@@ -226,7 +226,7 @@ API на WAN увеличивает риск атак, поэтому огран
 | **VictoriaMetrics** | `victoriametrics/victoria-metrics:v1.157.0` | `127.0.0.1:8428` | Хранение и сбор Prometheus-метрик (`-promscrape.config`), ретеншен 14 дней, лимит кэша `256MB` |
 | **Loki** | `grafana/loki:3.7.11` | `127.0.0.1:3100` | Хранение логов (TSDB `v13`, локальная ФС), ретеншен 7 дней |
 | **Grafana Alloy** | `grafana/alloy:v1.22.0` | `127.0.0.1:12345` | Чтение `/var/log/remote/*.log` и отправка в Loki (`job="syslog"`) |
-| **Grafana** | `grafana/grafana:13.3.2` | `127.0.0.1:3000`, `10.10.30.12:3000` | Веб-интерфейс, преднастроенные источники `VictoriaMetrics` (Prometheus) и `Loki`, дашборд `Lab Overview` |
+| **Grafana** | `grafana/grafana:13.3.2` | `127.0.0.1:3000`, `10.10.30.12:3000` | Источники `VictoriaMetrics` и `Loki`, дашборды `Lab Overview` и `Node Exporter Full` |
 | **rsyslog** | системный пакет | `UDP 514` | Приём удалённых syslog-сообщений в `/var/log/remote/<IP>.log` (ротация 7 дней) |
 | **node-exporter** | `prometheus-node-exporter` | `TCP 9100` | Метрики самого хоста `siem` |
 
@@ -248,11 +248,23 @@ Grafana доступна на внешнем домене по пути `/grafan
 ssh -J ops@<UGW_PUBLIC_IP>:2222 -L 3000:127.0.0.1:3000 ops@10.10.30.12
 ```
 
-Логин — `admin`, пароль генерируется случайно при первом запуске ВМ (не хранится в Git и Terraform state); посмотреть его можно на `siem`:
+Логин — `admin`, начальный пароль задаётся переменной `grafana_admin_password` в
+`terraform/secrets.auto.tfvars`. Он попадёт в Terraform state и VM user-data
+(base64 не шифрует секрет); ограничьте доступ к state, планам и метаданным VM.
+Значение действует только при первом создании администратора Grafana: существующий
+`/opt/monitoring/.env` и пароль в базе Grafana автоматически не перезаписываются.
+Для существующего стенда сохраните текущий пароль в переменной или отдельно
+смените его в Grafana; одно изменение переменной пароль в базе не меняет.
+Ранее созданный пароль можно посмотреть на `siem`:
 
 ```bash
 sudo cat /opt/monitoring/.env
 ```
+
+При первоначальной настройке cloud-init скачивает актуальный JSON дашборда
+[Node Exporter Full (ID 1860)](https://grafana.com/grafana/dashboards/1860-node-exporter-full/)
+с Grafana.com и подключает его к источнику VictoriaMetrics. Для этого SIEM
+нужен исходящий HTTPS-доступ; обновление дашборда не происходит автоматически.
 
 Конфиги и данные стека расположены в `/opt/monitoring/` (`compose.yaml`, `victoriametrics/`, `loki/`, `alloy/`, `grafana/`, `data/`), принятые syslog-файлы — в `/var/log/remote/`.
 

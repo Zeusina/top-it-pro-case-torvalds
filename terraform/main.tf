@@ -57,7 +57,7 @@ module "compute" {
     merge(
       each.value.user_data_template.vars,
       { ssh_public_keys = local.ssh_public_keys },
-      each.key == "monitoring" ? { domain = var.domain, siem_ip = var.siem_ip } : {},
+      each.key == "monitoring" ? { domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode(var.grafana_admin_password) } : {},
       each.key == "app1" ? { dash_username = var.dash_username, dash_password_b64 = base64encode(var.dash_password) } : {},
       each.value.user_data_template.app_ips != null ? { app_ips = each.value.user_data_template.app_ips } : {},
       each.key == "ugw" ? local.ugw_init : {}
