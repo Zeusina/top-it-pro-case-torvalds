@@ -4,6 +4,16 @@ variable "networks" {
   }))
 }
 
+variable "domain" {
+  description = "Public DNS name for services."
+  type        = string
+
+  validation {
+    condition     = length(var.domain) <= 253 && can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$", var.domain))
+    error_message = "domain must be a DNS hostname."
+  }
+}
+
 variable "ugw_init" {
   description = "UGW initialization values; they will be stored in Terraform state and instance user data."
   sensitive   = true

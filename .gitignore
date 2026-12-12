@@ -1,5 +1,6 @@
 /.terraform.d/
 /keys/
+/certs/
 
 /terraform/**/clouds.yml
 /terraform/**/.terraform

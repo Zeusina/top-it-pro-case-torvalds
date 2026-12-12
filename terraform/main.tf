@@ -131,6 +131,9 @@ resource "terraform_data" "ugw_bootstrap" {
     data.terraform_remote_state.public_ip.outputs.router_wan.ip_address,
     filesha256("${path.root}/../scripts/ugw-bootstrap.py"),
     filesha256("${path.root}/../scripts/ugw-rules.json"),
+    var.domain,
+    fileexists("${path.root}/../certs/fullchain.pem") ? filesha256("${path.root}/../certs/fullchain.pem") : "",
+    fileexists("${path.root}/../certs/privkey.pem"),
     var.vms["app1"].networks["dmz"].fixed_ip,
     var.vms["app2"].networks["dmz"].fixed_ip,
     var.vms["bastion"].networks["mgmt"].fixed_ip,
@@ -153,6 +156,7 @@ resource "terraform_data" "ugw_bootstrap" {
       UGW_DMZ_MAC  = var.vms["ugw"].networks["dmz"].mac_address
       ADMIN_IPS    = jsonencode(var.admin_ips)
       SIEM_IP      = var.siem_ip
+      DOMAIN       = var.domain
     }
   }
 }

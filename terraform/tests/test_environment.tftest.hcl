@@ -26,6 +26,7 @@ override_data {
 }
 
 variables {
+  domain    = "example.com"
   admin_ips = ["0.0.0.0/0"]
   ugw_init = {
     admin_password     = "test-password"

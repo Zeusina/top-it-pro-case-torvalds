@@ -1,6 +1,7 @@
 import importlib.util
 import ipaddress
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -43,6 +44,28 @@ with tempfile.TemporaryDirectory() as directory:
         pass
     else:
         raise AssertionError("Invalid rule references must be rejected before connecting")
+with tempfile.TemporaryDirectory() as directory:
+    cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=example.com", "-addext", "subjectAltName=DNS:example.com",
+                    "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    class FakeCertificates:
+        def __init__(self):
+            self.items = []
+        def pages(self, method):
+            return self.items
+        def call(self, method, data):
+            self.items.append({"name": data["name"], "id": 42, "has_private_key": True})
+    cert_api = FakeCertificates()
+    assert bootstrap.ensure_domain_certificate(cert_api, "example.com", cert, key) == 42
+    assert bootstrap.ensure_domain_certificate(cert_api, "example.com", cert, key) == 42
+    assert len(cert_api.items) == 1
+    try:
+        bootstrap.ensure_domain_certificate(cert_api, "other.example.com", cert, key)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("Certificates for another hostname must be rejected")
 assert bootstrap.parse_admin_ips('["192.0.2.7", "198.51.100.8/24"]') == ["192.0.2.7/32", "198.51.100.0/24"]
 for invalid in ('[]', '["::/0"]', '"0.0.0.0/0"'):
     try:

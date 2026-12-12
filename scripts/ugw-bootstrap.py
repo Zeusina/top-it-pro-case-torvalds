@@ -376,6 +376,43 @@ def ensure_lab_certificate(api, public_ip):
         raise RuntimeError(f"Certificate expired: {name}")
     return found[0]["id"]
 
+def ensure_domain_certificate(api, domain, cert_path, key_path):
+    cert_path, key_path = Path(cert_path), Path(key_path)
+    if not cert_path.exists() and not key_path.exists():
+        return None
+    if not cert_path.is_file() or not key_path.is_file():
+        raise ValueError("Both domain certificate and private key are required")
+    cert = cert_path.read_bytes()
+    key = key_path.read_bytes()
+    for check in (["-checkhost", domain], ["-checkend", "0"]):
+        subprocess.run(["openssl", "x509", "-noout", *check], input=cert, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cert_public = subprocess.run(["openssl", "x509", "-pubkey", "-noout"], input=cert,
+                                 check=True, capture_output=True).stdout
+    key_public = subprocess.run(["openssl", "pkey", "-pubout"], input=key,
+                                check=True, capture_output=True).stdout
+    if cert_public != key_public:
+        raise ValueError("Certificate and private key do not match")
+    name = "iac-linuxdash-domain-" + hashlib.sha256(cert).hexdigest()[:20]
+    found = [item for item in api.pages("v2.settings.certificates.list") if item["name"] == name]
+    if len(found) > 1:
+        raise RuntimeError(f"Duplicate certificate: {name}")
+    if not found:
+        leaf, separator, chain = cert.partition(b"-----END CERTIFICATE-----")
+        if not separator:
+            raise ValueError("Invalid PEM certificate")
+        traditional_key = subprocess.run(["openssl", "pkey", "-traditional"], input=key,
+                                         check=True, capture_output=True).stdout
+        api.call("v2.settings.certificate.add", {
+            "name": name, "cert_data": xmlrpc.client.Binary(leaf + separator + b"\n"),
+            "chain_data": xmlrpc.client.Binary(chain),
+            "key_data": xmlrpc.client.Binary(traditional_key),
+        })
+        found = [item for item in api.pages("v2.settings.certificates.list") if item["name"] == name]
+    if len(found) != 1 or not found[0].get("has_private_key"):
+        raise RuntimeError(f"Certificate or private key missing: {name}")
+    return found[0]["id"]
+
 
 def ensure_exporter_before_deny(api, rule):
     deny = api.find("firewall", "iac-deny-dmz-mgmt")
@@ -493,12 +530,17 @@ def configure(api, config):
         api.ensure("nat", nat(**resolve_rule(spec, refs)))
     backend = api.ensure("backend", dict(name="iac-linuxdash-backend", description="Managed by bootstrap", address=app1, port=80))
     redirect_backend = api.ensure("backend", dict(name="iac-linuxdash-redirect", description="Managed by bootstrap", address=app1, port=8082))
-    certificate = ensure_lab_certificate(api, public_ip)
+    domain = os.getenv("DOMAIN", "")
+    cert_dir = Path(__file__).resolve().parent.parent / "certs"
+    certificate = ensure_domain_certificate(api, domain, cert_dir / "fullchain.pem", cert_dir / "privkey.pem") if domain else None
+    hostname = domain if certificate is not None else str(public_ip)
+    if certificate is None:
+        certificate = ensure_lab_certificate(api, public_ip)
     ssl_profile = api.call("v2.settings.get.params", ["web_console_ssl_profile_id"])["web_console_ssl_profile_id"]
     if not ssl_profile:
         raise RuntimeError("The web console SSL profile is not configured")
     refs.update(backend=backend, redirect_backend=redirect_backend, certificate=certificate,
-                ssl_profile=ssl_profile, public_path=str(public_ip) + "/", app1_path=app1 + "/")
+                ssl_profile=ssl_profile, public_path=hostname + "/", app1_path=app1 + "/")
     for spec in config["reverse"]:
         api.ensure("reverse", {"description": "Managed by bootstrap", "enabled": True, "users": [],
                                **resolve_rule(spec, refs)})
