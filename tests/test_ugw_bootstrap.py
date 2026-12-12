@@ -29,6 +29,8 @@ else:
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
 rules = bootstrap.load_rules()
+firewall_names = [rule["name"] for rule in rules["firewall"]]
+assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
 assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-dnat-whoami", "iac-snat"]
 assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
 with tempfile.TemporaryDirectory() as directory:
@@ -65,6 +67,33 @@ class FakeAPI:
 fake = FakeAPI()
 assert bootstrap.API.ensure(fake, "firewall", {"name": "allow"}, position=13) == 42
 assert fake.added["position"] == 13
+
+
+class FakeFirewall:
+    def __init__(self):
+        self.rules = [{"id": 1, "name": "iac-deny-dmz-mgmt"}, {"id": 2, "name": "exporter"}]
+
+    def find(self, kind, name):
+        for position, rule in enumerate(self.rules, 1):
+            if rule["name"] == name:
+                return {**rule, "position": position}
+
+    def ensure(self, kind, rule, position):
+        self.rules.insert(position - 1, {"id": 3, **rule})
+
+    def call(self, method, ident, *args):
+        assert self.find("firewall", "iac-deny-dmz-mgmt")
+        if method == "v1.firewall.rule.delete":
+            self.rules = [rule for rule in self.rules if rule["id"] != ident]
+        else:
+            assert method == "v1.firewall.rule.update"
+            next(rule for rule in self.rules if rule["id"] == ident).update(args[0])
+
+
+firewall = FakeFirewall()
+bootstrap.ensure_exporter_before_deny(firewall, {"name": "exporter"})
+bootstrap.ensure_exporter_before_deny(firewall, {"name": "exporter"})
+assert [rule["name"] for rule in firewall.rules] == ["exporter", "iac-deny-dmz-mgmt"]
 
 
 class FakeZones:

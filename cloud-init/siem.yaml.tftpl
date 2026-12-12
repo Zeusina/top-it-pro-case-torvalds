@@ -1,0 +1,475 @@
+#cloud-config
+hostname: ${jsonencode(hostname)}
+manage_etc_hosts: true
+
+users:
+  - name: ops
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys: ${jsonencode(ssh_public_keys)}
+
+ssh_pwauth: false
+disable_root: true
+
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - curl
+  - rsyslog
+  - prometheus-node-exporter
+  - openssl
+
+write_files:
+  - path: /etc/sysctl.d/99-monitoring.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      vm.swappiness = 10
+
+  - path: /etc/ssh/sshd_config.d/99-lab.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AllowUsers ops
+      LogLevel VERBOSE
+
+  - path: /etc/docker/daemon.json
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+
+  - path: /etc/systemd/journald.conf.d/99-lab.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=200M
+      MaxRetentionSec=7day
+
+  - path: /etc/rsyslog.d/10-remote-udp.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      module(load="imudp")
+      input(type="imudp" port="514")
+
+      template(name="RemoteHostLog" type="string" string="/var/log/remote/%FROMHOST-IP%.log")
+      if ($fromhost-ip != "127.0.0.1") then {
+        action(
+          type="omfile"
+          dynaFile="RemoteHostLog"
+          dirCreateMode="0755"
+          fileCreateMode="0644"
+        )
+        stop
+      }
+
+  - path: /etc/logrotate.d/rsyslog-remote
+    owner: root:root
+    permissions: "0644"
+    content: |
+      /var/log/remote/*.log {
+        daily
+        rotate 7
+        missingok
+        notifempty
+        compress
+        delaycompress
+        create 0644 syslog adm
+        sharedscripts
+        postrotate
+          /usr/lib/rsyslog/rsyslog-rotate
+        endscript
+      }
+
+  - path: /opt/monitoring/victoriametrics/scrape.yml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      global:
+        scrape_interval: 15s
+        scrape_timeout: 10s
+
+      scrape_configs:
+        - job_name: victoriametrics
+          static_configs:
+            - targets:
+                - 127.0.0.1:8428
+              labels:
+                host: siem
+
+        - job_name: node_exporter
+          static_configs:
+            - targets:
+                - host.docker.internal:9100
+              labels:
+                host: siem
+            - targets:
+                - "${app1_ip}:9100"
+              labels:
+                host: app1
+            - targets:
+                - "${app2_ip}:9100"
+              labels:
+                host: app2
+
+        - job_name: nginx_exporter
+          static_configs:
+            - targets:
+                - "${app1_ip}:9113"
+              labels:
+                host: app1
+
+  - path: /opt/monitoring/loki/loki-config.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      auth_enabled: false
+
+      server:
+        http_listen_port: 3100
+        grpc_listen_port: 9095
+
+      common:
+        path_prefix: /loki
+        replication_factor: 1
+        ring:
+          instance_addr: 127.0.0.1
+          kvstore:
+            store: inmemory
+
+      schema_config:
+        configs:
+          - from: 2024-01-01
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+
+      storage_config:
+        tsdb_shipper:
+          active_index_directory: /loki/index
+          cache_location: /loki/index_cache
+        filesystem:
+          directory: /loki/chunks
+
+      limits_config:
+        allow_structured_metadata: true
+        volume_enabled: true
+        reject_old_samples: true
+        reject_old_samples_max_age: 168h
+        retention_period: 168h
+
+      compactor:
+        working_directory: /loki/compactor
+        compaction_interval: 10m
+        retention_enabled: true
+        retention_delete_delay: 2h
+        delete_request_store: filesystem
+
+  - path: /opt/monitoring/alloy/config.alloy
+    owner: root:root
+    permissions: "0644"
+    content: |
+      local.file_match "remote_syslog" {
+        path_targets = [
+          {
+            "__path__" = "/var/log/remote/*.log",
+            "job"      = "syslog",
+          },
+        ]
+        sync_period = "5s"
+      }
+
+      loki.source.file "remote_syslog" {
+        targets       = local.file_match.remote_syslog.targets
+        forward_to    = [loki.write.local_loki.receiver]
+        tail_from_end = false
+      }
+
+      loki.write "local_loki" {
+        endpoint {
+          url = "http://loki:3100/loki/api/v1/push"
+        }
+      }
+
+  - path: /opt/monitoring/grafana/provisioning/datasources/datasources.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      apiVersion: 1
+
+      datasources:
+        - name: VictoriaMetrics
+          uid: victoriametrics
+          type: prometheus
+          access: proxy
+          url: http://victoriametrics:8428
+          isDefault: true
+          editable: false
+          jsonData:
+            httpMethod: POST
+            timeInterval: 15s
+
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki:3100
+          isDefault: false
+          editable: false
+
+  - path: /opt/monitoring/grafana/provisioning/dashboards/dashboards.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      apiVersion: 1
+
+      providers:
+        - name: Lab Dashboards
+          orgId: 1
+          folder: Lab
+          type: file
+          disableDeletion: false
+          updateIntervalSeconds: 30
+          options:
+            path: /etc/grafana/dashboards
+
+  - path: /opt/monitoring/grafana/dashboards/lab-overview.json
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {
+        "uid": "lab-overview",
+        "title": "Lab Overview (VictoriaMetrics + Loki)",
+        "schemaVersion": 39,
+        "version": 1,
+        "refresh": "15s",
+        "time": { "from": "now-1h", "to": "now" },
+        "panels": [
+          {
+            "id": 1,
+            "type": "stat",
+            "title": "Targets Up",
+            "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              { "refId": "A", "expr": "up", "legendFormat": "{{job}} ({{host}})" }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "mappings": [
+                  { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
+                ]
+              }
+            }
+          },
+          {
+            "id": 2,
+            "type": "timeseries",
+            "title": "CPU Usage (%)",
+            "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "100 * (1 - avg by (host) (rate(node_cpu_seconds_total{mode=\"idle\"}[1m])))",
+                "legendFormat": "{{host}}"
+              }
+            ],
+            "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+          },
+          {
+            "id": 3,
+            "type": "timeseries",
+            "title": "Memory Used (%)",
+            "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+                "legendFormat": "{{host}}"
+              }
+            ],
+            "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+          },
+          {
+            "id": 4,
+            "type": "timeseries",
+            "title": "Nginx Request Rate (app1)",
+            "gridPos": { "x": 0, "y": 6, "w": 12, "h": 6 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "rate(nginx_http_requests_total[1m])",
+                "legendFormat": "req/s ({{host}})"
+              }
+            ],
+            "fieldConfig": { "defaults": { "unit": "reqps" } }
+          },
+          {
+            "id": 5,
+            "type": "timeseries",
+            "title": "Nginx Active Connections (app1)",
+            "gridPos": { "x": 12, "y": 6, "w": 12, "h": 6 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "nginx_connections_active",
+                "legendFormat": "active ({{host}})"
+              }
+            ]
+          },
+          {
+            "id": 6,
+            "type": "logs",
+            "title": "Remote Syslog (Loki)",
+            "gridPos": { "x": 0, "y": 12, "w": 24, "h": 10 },
+            "datasource": { "type": "loki", "uid": "loki" },
+            "targets": [
+              { "refId": "A", "expr": "{job=\"syslog\"}" }
+            ],
+            "options": {
+              "showTime": true,
+              "wrapLogMessage": true,
+              "sortOrder": "Descending"
+            }
+          }
+        ]
+      }
+
+  - path: /opt/monitoring/compose.yaml
+    owner: root:root
+    permissions: "0644"
+    content: |
+      services:
+        victoriametrics:
+          image: victoriametrics/victoria-metrics:v1.157.0
+          container_name: victoriametrics
+          restart: unless-stopped
+          mem_limit: 512m
+          extra_hosts:
+            - "host.docker.internal:host-gateway"
+          command:
+            - "-storageDataPath=/storage"
+            - "-retentionPeriod=14d"
+            - "-memory.allowedBytes=256MB"
+            - "-promscrape.config=/etc/victoriametrics/scrape.yml"
+          ports:
+            - "127.0.0.1:8428:8428"
+          volumes:
+            - /opt/monitoring/victoriametrics/scrape.yml:/etc/victoriametrics/scrape.yml:ro
+            - /opt/monitoring/data/victoriametrics:/storage
+
+        loki:
+          image: grafana/loki:3.7.11
+          container_name: loki
+          restart: unless-stopped
+          user: "10001:10001"
+          mem_limit: 512m
+          command:
+            - "-config.file=/etc/loki/loki-config.yaml"
+          ports:
+            - "127.0.0.1:3100:3100"
+          volumes:
+            - /opt/monitoring/loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+            - /opt/monitoring/data/loki:/loki
+
+        alloy:
+          image: grafana/alloy:v1.22.0
+          container_name: alloy
+          restart: unless-stopped
+          mem_limit: 512m
+          memswap_limit: 768m
+          depends_on:
+            - loki
+          command:
+            - "run"
+            - "--server.http.listen-addr=0.0.0.0:12345"
+            - "--storage.path=/var/lib/alloy/data"
+            - "/etc/alloy/config.alloy"
+          ports:
+            - "127.0.0.1:12345:12345"
+          volumes:
+            - /opt/monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+            - /var/log/remote:/var/log/remote:ro
+            - /opt/monitoring/data/alloy:/var/lib/alloy/data
+
+        grafana:
+          image: grafana/grafana:13.3.2
+          container_name: grafana
+          restart: unless-stopped
+          user: "472:472"
+          mem_limit: 1g
+          memswap_limit: 1536m
+          depends_on:
+            - victoriametrics
+            - loki
+          environment:
+            - GF_SECURITY_ADMIN_USER=admin
+            - GF_SECURITY_ADMIN_PASSWORD=$${GRAFANA_ADMIN_PASSWORD}
+            - GF_USERS_ALLOW_SIGN_UP=false
+            - GF_ANALYTICS_REPORTING_ENABLED=false
+            - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+          ports:
+            - "127.0.0.1:3000:3000"
+          volumes:
+            - /opt/monitoring/data/grafana:/var/lib/grafana
+            - /opt/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+            - /opt/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+
+runcmd:
+  - sysctl -p /etc/sysctl.d/99-monitoring.conf
+  - |
+    if [ ! -f /swapfile ]; then
+      fallocate -l 1G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+  - mkdir -p /var/log/remote
+  - chown -R syslog:adm /var/log/remote
+  - chmod 0755 /var/log/remote
+  - mkdir -p /opt/monitoring/data/victoriametrics /opt/monitoring/data/loki /opt/monitoring/data/alloy /opt/monitoring/data/grafana
+  - chown -R 10001:10001 /opt/monitoring/data/loki
+  - chown -R 472:472 /opt/monitoring/data/grafana
+  - |
+    if [ ! -f /opt/monitoring/.env ]; then
+      printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 12)" > /opt/monitoring/.env
+      chmod 600 /opt/monitoring/.env
+    fi
+  - systemctl restart systemd-journald
+  - sshd -t
+  - systemctl restart ssh
+  - systemctl enable --now rsyslog
+  - systemctl restart rsyslog
+  - systemctl enable --now prometheus-node-exporter
+  - |
+    for i in $(seq 1 30); do
+      curl -sS -m 5 -o /dev/null https://registry-1.docker.io/v2/ && break
+      sleep 10
+    done
+  - systemctl enable --now docker
+  - systemctl restart docker
+  - usermod -aG docker ops
+  - docker compose -f /opt/monitoring/compose.yaml --env-file /opt/monitoring/.env up -d

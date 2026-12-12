@@ -33,7 +33,7 @@ TYPES = {
 RULES_PATH = Path(__file__).with_name("ugw-rules.json")
 RULE_REFS = {
     "mgmt", "dmz", "wan", "ssh", "http", "https", "dns", "dns_tcp", "whoami",
-    "ssh_external", "syslog", "redirect", "bastion_addr", "app1_addr", "app2_addr",
+    "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "bastion_addr", "app1_addr", "app2_addr",
     "public_addr", "siem_addr", "admin_addresses", "bastion", "app2", "ssh_port",
     "redirect_backend", "backend", "certificate", "ssl_profile", "public_path", "app1_path",
 }
@@ -77,7 +77,7 @@ def load_rules(path=RULES_PATH):
             check_refs(rule)
     sample_refs = {name: 1 for name in RULE_REFS}
     sample_refs.update({name: ["service", 1] for name in (
-        "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect"
+        "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter"
     )})
     sample_refs.update({name: ["list_id", 1] for name in (
         "bastion_addr", "app1_addr", "app2_addr", "public_addr", "siem_addr"
@@ -377,6 +377,25 @@ def ensure_lab_certificate(api, public_ip):
     return found[0]["id"]
 
 
+def ensure_exporter_before_deny(api, rule):
+    deny = api.find("firewall", "iac-deny-dmz-mgmt")
+    current = api.find("firewall", rule["name"])
+    if not deny:
+        return
+    if current and current["position"] > deny["position"]:
+        # Insert first so the restrictive DMZ deny stays enabled throughout.
+        temporary = rule["name"] + "-reorder"
+        if api.find("firewall", temporary):
+            raise RuntimeError(f"Remove stale temporary firewall rule: {temporary}")
+        api.ensure("firewall", {**rule, "name": temporary}, position=deny["position"])
+        replacement = api.find("firewall", temporary)
+        api.call("v1.firewall.rule.delete", current["id"])
+        api.call("v1.firewall.rule.update", replacement["id"], {"name": rule["name"]})
+        current = api.find("firewall", rule["name"])
+        if not current or current["position"] >= api.find("firewall", "iac-deny-dmz-mgmt")["position"]:
+            raise RuntimeError(f"Failed to reorder firewall rule: {rule['name']}")
+
+
 def configure(api, config):
     public_ip = ipaddress.IPv4Address(os.getenv("UGW_PUBLIC_IP", api.host))
     admin_ips = parse_admin_ips(os.getenv("ADMIN_IPS", '["0.0.0.0/0"]'))
@@ -440,8 +459,8 @@ def configure(api, config):
             "protocols": [{"proto": protocol, "port": str(port), "source_port": ""}],
         })
         return ["service", ident]
-    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect = [service(proto, port) for proto, port in (
-        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082)
+    ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect, node_exporter, nginx_exporter = [service(proto, port) for proto, port in (
+        ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082), ("tcp", 9100), ("tcp", 9113)
     )]
     m, d, w = [by_name[name]["id"] for name in ("Management", "DMZ", "Untrusted")]
     def fw(name, src, dst, services, src_ips=(), dst_ips=(), action="accept"):
@@ -458,12 +477,17 @@ def configure(api, config):
                     scenario_rule_id=False, **extra)
     refs = dict(mgmt=m, dmz=d, wan=w, ssh=ssh, http=http, https=https, dns=dns, dns_tcp=dns_tcp,
                 whoami=whoami, ssh_external=ssh_external, syslog=syslog, redirect=redirect,
+                node_exporter=node_exporter, nginx_exporter=nginx_exporter,
                 bastion_addr=bastion_addr, app1_addr=a1, app2_addr=a2, public_addr=public_addr,
                 siem_addr=siem_addr, admin_addresses=admin_addresses, bastion=bastion, app2=app2,
                 ssh_port=ssh_port)
     for spec in config["firewall"]:
         rule = fw(**resolve_rule(spec, refs))
+        if rule["name"] in ("iac-siem-node-exporter", "iac-siem-nginx-exporter"):
+            ensure_exporter_before_deny(api, rule)
         deny = api.find("firewall", "iac-deny-all") if rule["name"] != "iac-deny-all" else None
+        if rule["name"] in ("iac-siem-node-exporter", "iac-siem-nginx-exporter"):
+            deny = api.find("firewall", "iac-deny-dmz-mgmt") or deny
         api.ensure("firewall", rule, position=deny["position"] if deny else None)
     for spec in config["nat"]:
         api.ensure("nat", nat(**resolve_rule(spec, refs)))

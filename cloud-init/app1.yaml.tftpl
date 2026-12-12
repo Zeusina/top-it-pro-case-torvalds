@@ -25,7 +25,7 @@ write_files:
         '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
       server {
         listen 80 default_server;
-        access_log /var/log/nginx/lab_access.log lab_json;
+        access_log /var/log/nginx/lab_access.json lab_json;
         error_log /var/log/nginx/lab_error.log warn;
         location / {
           proxy_pass http://127.0.0.1:8080;

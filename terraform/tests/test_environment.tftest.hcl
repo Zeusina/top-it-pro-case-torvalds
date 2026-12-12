@@ -82,13 +82,48 @@ run "cloud_init_ssh_keys" {
     networks   = {}
     user_data = templatefile("../cloud-init/app2.yaml.tftpl", {
       hostname        = "app2"
+      siem_ip         = "10.10.30.12"
       ssh_public_keys = ["ssh-ed25519 example key"]
     })
   }
 
   assert {
-    condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 example key"]
-    error_message = "The rendered cloud-init must contain the supplied SSH keys."
+    condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 example key"] && contains(yamldecode(openstack_compute_instance_v2.this.user_data).packages, "prometheus-node-exporter")
+    error_message = "The rendered app2 cloud-init must contain the supplied SSH keys and prometheus-node-exporter."
+  }
+}
+
+run "monitoring_memory_settings" {
+  command = plan
+
+  module {
+    source = "./modules/compute"
+  }
+
+  variables {
+    name       = "monitoring"
+    image_name = "Ubuntu"
+    zone       = "ru-3b"
+    flavor_id  = "flavor"
+    networks   = {}
+    user_data = templatefile("../cloud-init/siem.yaml.tftpl", {
+      hostname        = "siem"
+      app1_ip         = "10.10.20.11"
+      app2_ip         = "10.10.20.12"
+      ssh_public_keys = ["ssh-ed25519 example key"]
+    })
+  }
+
+  assert {
+    condition = (
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.mem_limit == "1g" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.memswap_limit == "1536m" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.mem_limit == "512m" &&
+      yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.alloy.memswap_limit == "768m" &&
+      trimspace(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/etc/sysctl.d/99-monitoring.conf"])) == "vm.swappiness = 10" &&
+      contains(yamldecode(openstack_compute_instance_v2.this.user_data).runcmd, "sysctl -p /etc/sysctl.d/99-monitoring.conf")
+    )
+    error_message = "Monitoring must configure the tested container memory and swappiness limits."
   }
 }
 
@@ -124,9 +159,20 @@ run "test_environment" {
         ssh_public_keys = ["ssh-ed25519 example key"]
         app_ips         = var.vms.bastion.user_data_template.app_ips
       })).write_files[0].content,
-      "PermitOpen 10.10.20.11:22 10.10.20.12:22"
+      "PermitOpen 10.10.20.11:22 10.10.20.12:22 10.10.30.12:22"
     )
-    error_message = "Bastion must allow SSH forwarding to the app DMZ addresses."
+    error_message = "Bastion must allow SSH forwarding to the app DMZ and SIEM MGMT addresses."
+  }
+
+  assert {
+    condition = (
+      startswith(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "#cloud-config\n") &&
+      yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).hostname == "siem" &&
+      contains(yamldecode(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] }))).packages, "docker-compose-v2") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.11:9100") &&
+      strcontains(templatefile(var.vms.monitoring.user_data_template.path, merge(var.vms.monitoring.user_data_template.vars, { ssh_public_keys = ["ssh-ed25519 example key"] })), "10.10.20.12:9100")
+    )
+    error_message = "Monitoring cloud-init must render a valid SIEM stack with app1 and app2 scrape targets."
   }
 
   assert {
