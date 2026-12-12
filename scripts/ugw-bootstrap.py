@@ -36,7 +36,7 @@ RULE_REFS = {
     "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "bastion_addr", "app1_addr", "app2_addr",
     "public_addr", "siem_addr", "admin_addresses", "bastion", "app2", "ssh_port",
     "redirect_backend", "backend", "certificate", "ssl_profile", "public_path", "app1_path",
-    "grafana", "whoami_backend", "grafana_backend", "whoami_path", "grafana_path", "dash_path",
+    "grafana", "root_redirect_path", "whoami_backend", "grafana_backend", "whoami_path", "grafana_path", "dash_path",
     "app2_path", "siem_grafana_path",
 }
 
@@ -87,8 +87,9 @@ def load_rules(path=RULES_PATH):
     sample_refs.update(admin_addresses=[], bastion="192.0.2.1", app2="192.0.2.2",
                        public_path="192.0.2.3/", app1_path="192.0.2.2/", whoami_path="example.com/whoami",
                        grafana_path="example.com/grafana", dash_path="example.com/dash",
-                       app2_path="192.0.2.2/", siem_grafana_path="192.0.2.1/grafana")
-    reverse_only = {"backend", "redirect_backend", "whoami_backend", "grafana_backend", "certificate",
+                       app2_path="192.0.2.2/", siem_grafana_path="192.0.2.1/grafana",
+                       root_redirect_path="example.com/__ugw_https_root/")
+    reverse_only = {"backend", "redirect_backend", "root_redirect_path", "whoami_backend", "grafana_backend", "certificate",
                     "ssl_profile", "public_path", "app1_path", "whoami_path", "grafana_path", "dash_path",
                     "app2_path", "siem_grafana_path"}
     phase_refs = {"firewall": RULE_REFS - reverse_only, "nat": RULE_REFS - reverse_only, "reverse": RULE_REFS}
@@ -478,7 +479,7 @@ def configure(api, config):
     app2 = str(ipaddress.IPv4Address(os.getenv("APP2_IP", "10.10.20.12")))
     bastion = str(ipaddress.IPv4Address(os.getenv("BASTION_IP", "10.10.30.11")))
     ssh_port = int(os.getenv("BASTION_PORT", "2222"))
-    if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 8001, 8081, 4040, 4443):
+    if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 3000, 4040, 4443, 8001, 8080, 8081, 8082):
         raise ValueError("Invalid bastion port")
     legacy = api.find("nat", "iac-dnat-whoami")
     if legacy:
@@ -556,7 +557,8 @@ def configure(api, config):
                 grafana_backend=grafana_backend, certificate=certificate, ssl_profile=ssl_profile,
                 public_path=hostname + "/", app1_path=app1 + "/dash", app2_path=app2,
                 whoami_path=hostname + "/whoami", grafana_path=hostname + "/grafana",
-                dash_path=hostname + "/dash", siem_grafana_path=siem + "/grafana")
+                dash_path=hostname + "/dash", siem_grafana_path=siem + "/grafana",
+                root_redirect_path=hostname + "/__ugw_https_root/")
     for spec in config["reverse"]:
         next_rule = api.find("reverse", "iac-linuxdash-https") if spec["name"] in ("iac-whoami-https", "iac-grafana-https") else None
         api.ensure("reverse", {"description": "Managed by bootstrap", "enabled": True, "users": [],

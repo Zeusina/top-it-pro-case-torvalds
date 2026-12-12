@@ -77,6 +77,16 @@ run "cloud_init" {
     )
     error_message = "Linux-dash must require Basic Auth on its subpath."
   }
+
+  assert {
+    condition = (
+      strcontains(openstack_compute_instance_v2.this.user_data, "listen 8082;") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location = / { return 301 https://$host/whoami$is_args$args; }") &&
+      strcontains(openstack_compute_instance_v2.this.user_data, "location ^~ /__ugw_https_root/ { return 404; }") &&
+      !strcontains(openstack_compute_instance_v2.this.user_data, "listen 8084;")
+    )
+    error_message = "The HTTPS fallback must redirect only the root and reject other paths."
+  }
 }
 
 run "cloud_init_ssh_keys" {

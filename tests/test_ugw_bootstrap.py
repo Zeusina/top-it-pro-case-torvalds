@@ -33,9 +33,13 @@ rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
 assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-snat"]
-assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https"]
+assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https", "iac-root-https"]
 assert rules["reverse"][1]["src_ips"] == []
-assert all(rule["src_ips"] == "$admin_addresses" for rule in rules["reverse"][2:])
+assert all(rule["src_ips"] == "$admin_addresses" for rule in rules["reverse"][2:4])
+assert rules["reverse"][-1]["src_ips"] == []
+assert all(mapping["src_port"] not in (8080, 8081, 8082) for rule in rules["nat"] for mapping in rule["port_mappings"])
+assert rules["reverse"][-1]["servers"] == [["profile", "$redirect_backend"]]
+assert rules["reverse"][-1]["rewrite_paths"] == [{"from": "$public_path", "to": "$root_redirect_path"}]
 assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
 with tempfile.TemporaryDirectory() as directory:
     config = Path(directory) / "rules.json"

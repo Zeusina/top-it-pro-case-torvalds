@@ -41,7 +41,10 @@ write_files:
       }
       server {
         listen 8082;
-        return 301 https://$host$request_uri;
+        location = / { return 301 https://$host/whoami$is_args$args; }
+        location = /__ugw_https_root/ { return 301 https://$host/whoami$is_args$args; }
+        location ^~ /__ugw_https_root/ { return 404; }
+        location / { return 301 https://$host$request_uri; }
       }
 
   - path: /etc/nginx/conf.d/metrics.conf

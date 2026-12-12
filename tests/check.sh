@@ -51,6 +51,17 @@ check_whoami_http() {
   fi
 }
 
+check_redirects() {
+  local http_location https_location
+  http_location="$(curl -sS -o /dev/null -w '%{redirect_url}' -m 10 "http://${DOMAIN}/")"
+  https_location="$(curl -sS -o /dev/null -w '%{redirect_url}' -m 10 "https://${DOMAIN}/")"
+  if [[ "$http_location" == "https://${DOMAIN}/whoami" && "$https_location" == "https://${DOMAIN}/whoami" ]]; then
+    log_ok "HTTP и корень домена перенаправляют на HTTPS /whoami"
+  else
+    log_fail "редиректы: HTTP=${http_location:-нет}, HTTPS=${https_location:-нет}"
+  fi
+}
+
 check_port_closed() {
   local port="$1"
   local ok_msg="$2"
@@ -247,9 +258,11 @@ PY
 main() {
   check_linux_dash
   check_whoami_http
+  check_redirects
   check_port_closed 22 "порт 22 закрыт" "порт 22 открыт снаружи"
   check_port_closed 8001 "консоль ugw закрыта" "консоль ugw открыта снаружи"
   check_port_closed 8081 "прямой порт whoami закрыт" "прямой порт whoami открыт снаружи"
+  check_port_closed 8080 "прямой порт Linux-dash закрыт" "прямой порт Linux-dash открыт снаружи"
   check_bastion_ssh
   check_app1_proxyjump
   check_whoami_container
