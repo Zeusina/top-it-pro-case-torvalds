@@ -184,7 +184,11 @@ class API:
         self.token = None
 
     def call(self, method, *args):
-        return getattr(self.server, method)(self.token, *args)
+        try:
+            return getattr(self.server, method)(self.token, *args)
+        except xmlrpc.client.Fault as exc:
+            log.error("UserGate API method %s failed (fault %s)", method, exc.faultCode)
+            raise
 
     def close(self):
         if self.token:
@@ -353,6 +357,57 @@ def set_zone_services(api, zone_name, desired):
     if any(enabled.get(key) != value for key, value in desired.items()):
         raise RuntimeError(f"Service configuration failed for zone {zone_name}")
 
+def configure_monitoring(api, siem, auth_password, priv_password):
+    profile = {"name": "iac-monitoring-snmpv3", "username": "monitoring",
+               "auth_type": "auth_private", "auth_alg": "sha", "private_alg": "aes"}
+    profiles = [p for p in api.pages("v1.snmp.security.profiles.list") if p["name"] == profile["name"]]
+    if len(profiles) > 1:
+        raise RuntimeError("Duplicate SNMP security profile")
+    secrets = {"auth_password": auth_password, "private_password": priv_password}
+    if profiles:
+        ident = profiles[0]["id"]
+        # Passwords may be write-only: only update when Terraform reruns bootstrap.
+        api.call("v1.snmp.security.profile.update", ident, {**profile, **secrets})
+    else:
+        ident = api.call("v1.snmp.security.profile.add", {**profile, **secrets})
+    rules = [r for r in api.pages("v1.snmp.rules.list") if r["name"] == "iac-monitoring"]
+    if len(rules) > 1:
+        raise RuntimeError("Duplicate SNMP rule")
+    events = api.call("v1.snmp.rule.events")
+    rule = {"name": "iac-monitoring", "enabled": True, "version": 3,
+            "enabled_query": True, "enabled_trap": False, "snmp_security_profile": ident,
+            "events": [{"name": event} for event in events]}
+    if rules:
+        api.call("v1.snmp.rule.update", rules[0]["id"], rule)
+    else:
+        api.call("v1.snmp.rule.add", rule)
+    exports = [r for r in api.call("v1.statistics.logexport.rules.list") if r["name"] == "iac-monitoring-syslog"]
+    if len(exports) > 1:
+        raise RuntimeError("Duplicate syslog export")
+    export = {"name": "iac-monitoring-syslog", "description": "Managed by bootstrap", "enabled": True,
+              "logs": [{"type": kind, "format": "json"} for kind in ("events", "traffic", "webaccess")],
+              "transport": {"type": "syslog", "target": siem, "port": 514, "transport": "udp",
+                            "protocol": "rfc5424", "severity": 6, "facility": 16}}
+    if exports:
+        api.call("v1.statistics.logexport.rule.update", exports[0]["id"], export)
+    else:
+        api.call("v1.statistics.logexport.rule.add", export)
+    zones = [z for z in api.call("v1.netmanager.zones.list") if z["name"] == "Management"]
+    if len(zones) != 1:
+        raise RuntimeError("Missing or duplicate Management zone")
+    zone = zones[0]
+    siem_address = api.address(siem, "SIEM")
+    services = [dict(s, enabled=True, allowed_ips=[siem_address]) if s["service_id"] == 2 else s
+                for s in zone["services_access"]]
+    if not any(s["service_id"] == 2 for s in services):
+        raise RuntimeError("SNMP service is missing")
+    if services != zone["services_access"]:
+        api.call("v1.netmanager.zone.update", zone["id"], {"services_access": services})
+    actual = next(z for z in api.call("v1.netmanager.zones.list") if z["id"] == zone["id"])
+    snmp = next(s for s in actual["services_access"] if s["service_id"] == 2)
+    if not snmp["enabled"] or snmp["allowed_ips"] != [siem_address]:
+        raise RuntimeError("SNMP access restriction was not applied")
+
 
 def ensure_lab_certificate(api, public_ip):
     name = f"iac-linuxdash-{public_ip}"
@@ -462,7 +517,7 @@ def configure(api, config):
     if 34 not in source_services or not source_services[34]["enabled"]:
         raise RuntimeError("HTTPS RPC is not enabled in the bootstrap zone")
     # NGFW 7.4.3 IDs: SNMP 2, HTTP RPC 5, console 8, SSH 14, reverse proxy 18, HTTPS RPC 34.
-    set_zone_services(api, "Management", {2: False, 5: False, 8: True, 14: False, 34: True})
+    set_zone_services(api, "Management", {5: False, 8: True, 14: False, 34: True})
     set_zone_services(api, "DMZ", {2: False, 5: False, 8: False, 14: False, 34: False})
     set_zone_services(api, "Untrusted", {2: False, 5: False, 8: False, 14: False, 18: True, 34: True})
     for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "Untrusted")):
@@ -474,6 +529,8 @@ def configure(api, config):
     for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "Untrusted")):
         if actual[interface["id"]]["zone_id"] != by_name[zone]["id"]:
             raise RuntimeError(f"Zone assignment failed: {interface['name']}")
+
+    configure_monitoring(api, siem, os.environ["SNMP_AUTH_PASSWORD"], os.environ["SNMP_PRIV_PASSWORD"])
 
     app1 = str(ipaddress.IPv4Address(os.getenv("APP1_IP", "10.10.20.11")))
     app2 = str(ipaddress.IPv4Address(os.getenv("APP2_IP", "10.10.20.12")))

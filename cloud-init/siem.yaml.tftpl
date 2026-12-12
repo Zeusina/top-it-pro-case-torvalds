@@ -134,6 +134,56 @@ write_files:
               labels:
                 host: app1
 
+        - job_name: ugw
+          metrics_path: /snmp
+          params:
+            auth: [ugw_v3]
+            module: [usergate]
+          static_configs:
+            - targets: ["${ugw_ip}"]
+              labels:
+                host: ugw
+          relabel_configs:
+            - source_labels: [__address__]
+              target_label: __param_target
+            - source_labels: [__param_target]
+              target_label: instance
+            - target_label: __address__
+              replacement: snmp-exporter:9116
+
+  - path: /opt/monitoring/snmp/snmp.yml
+    owner: root:root
+    permissions: "0400"
+    content: |
+      auths:
+        ugw_v3:
+          version: 3
+          username: monitoring
+          security_level: authPriv
+          password: ${jsonencode(snmp_auth_password)}
+          auth_protocol: SHA
+          priv_protocol: AES
+          priv_password: ${jsonencode(snmp_priv_password)}
+      modules:
+        usergate:
+          get:
+            - 1.3.6.1.4.1.45741.2.2.1.4.1.0
+            - 1.3.6.1.4.1.45741.2.2.1.4.2.0
+            - 1.3.6.1.4.1.45741.2.2.1.4.3.0
+          metrics:
+            - name: usergate_cpu_percent
+              oid: 1.3.6.1.4.1.45741.2.2.1.4.1
+              type: gauge
+              help: UserGate CPU usage percent
+            - name: usergate_memory_percent
+              oid: 1.3.6.1.4.1.45741.2.2.1.4.2
+              type: gauge
+              help: UserGate memory usage percent
+            - name: usergate_log_disk_percent
+              oid: 1.3.6.1.4.1.45741.2.2.1.4.3
+              type: gauge
+              help: UserGate log disk usage percent
+
   - path: /opt/monitoring/loki/loki-config.yaml
     owner: root:root
     permissions: "0644"
@@ -340,6 +390,62 @@ write_files:
             ]
           },
           {
+            "id": 7,
+            "type": "timeseries",
+            "title": "UserGate: CPU / RAM / log disk (%)",
+            "gridPos": { "x": 0, "y": 20, "w": 16, "h": 8 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [
+              { "refId": "A", "expr": "usergate_cpu_percent{job=\"ugw\"}", "legendFormat": "CPU" },
+              { "refId": "B", "expr": "usergate_memory_percent{job=\"ugw\"}", "legendFormat": "RAM" },
+              { "refId": "C", "expr": "usergate_log_disk_percent{job=\"ugw\"}", "legendFormat": "Log disk" }
+            ],
+            "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+          },
+          {
+            "id": 8,
+            "type": "state-timeline",
+            "title": "UserGate SNMP availability",
+            "gridPos": { "x": 16, "y": 20, "w": 8, "h": 8 },
+            "datasource": { "type": "prometheus", "uid": "victoriametrics" },
+            "targets": [{ "refId": "A", "expr": "up{job=\"ugw\"}", "legendFormat": "UGW" }],
+            "fieldConfig": {
+              "defaults": {
+                "color": { "mode": "continuous-GrYlRd" },
+                "custom": {
+                  "axisPlacement": "auto",
+                  "fillOpacity": 70,
+                  "hideFrom": { "legend": false, "tooltip": false, "viz": false },
+                  "insertNulls": false,
+                  "lineWidth": 0,
+                  "spanNulls": false
+                },
+                "thresholds": {
+                  "mode": "absolute",
+                  "steps": [{ "color": "green", "value": 0 }, { "color": "red", "value": 80 }]
+                }
+              },
+              "overrides": []
+            },
+            "options": {
+              "alignValue": "left",
+              "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+              "mergeValues": true,
+              "rowHeight": 0.9,
+              "showValue": "auto",
+              "tooltip": { "hideZeros": false, "mode": "single", "sort": "none" }
+            }
+          },
+          {
+            "id": 9,
+            "type": "logs",
+            "title": "UserGate syslog",
+            "gridPos": { "x": 0, "y": 28, "w": 24, "h": 10 },
+            "datasource": { "type": "loki", "uid": "loki" },
+            "targets": [{ "refId": "A", "expr": "{job=\"syslog\",filename=\"/var/log/remote/${ugw_ip}.log\"}" }],
+            "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+          },
+          {
             "id": 6,
             "type": "logs",
             "title": "Remote Syslog (Loki)",
@@ -362,6 +468,15 @@ write_files:
     permissions: "0644"
     content: |
       services:
+        snmp-exporter:
+          image: prom/snmp-exporter:v0.29.0
+          container_name: snmp-exporter
+          restart: unless-stopped
+          mem_limit: 128m
+          command: ["--config.file=/etc/snmp_exporter/snmp.yml"]
+          volumes:
+            - /opt/monitoring/snmp/snmp.yml:/etc/snmp_exporter/snmp.yml:ro
+
         victoriametrics:
           image: victoriametrics/victoria-metrics:v1.157.0
           container_name: victoriametrics
