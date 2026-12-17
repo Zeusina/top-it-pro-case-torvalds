@@ -191,6 +191,17 @@ run "monitoring_memory_settings" {
     )
     error_message = "UserGate SNMPv3 and log dashboard must be configured."
   }
+
+  assert {
+    condition = (
+      strcontains(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/alloy/config.alloy"]), "loki.process \"remote_syslog\"") &&
+      contains([for v in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).templating.list : v.name], "level") &&
+      contains([for v in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).templating.list : v.name], "filename") &&
+      contains([for v in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).templating.list : v.name], "search") &&
+      one([for v in jsondecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/grafana/dashboards/lab-overview.json"])).templating.list : v.query if v.name == "level"]) == "info,warn,error,fatal"
+    )
+    error_message = "Alloy log level processing and Grafana log filtering variables must be configured."
+  }
 }
 
 run "reject_multiple_user_data_sources" {

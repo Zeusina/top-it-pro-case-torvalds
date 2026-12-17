@@ -249,8 +249,45 @@ write_files:
 
       loki.source.file "remote_syslog" {
         targets       = local.file_match.remote_syslog.targets
-        forward_to    = [loki.write.local_loki.receiver]
+        forward_to    = [loki.process.remote_syslog.receiver]
         tail_from_end = false
+      }
+
+      loki.process "remote_syslog" {
+        stage.static_labels {
+          values = {
+            level = "info",
+          }
+        }
+
+        stage.match {
+          selector = "{job=\"syslog\"} |~ `(?i)\\b(warn|warning)\\b`"
+          stage.static_labels {
+            values = {
+              level = "warn",
+            }
+          }
+        }
+
+        stage.match {
+          selector = "{job=\"syslog\"} |~ `(?i)\\b(err|error)\\b`"
+          stage.static_labels {
+            values = {
+              level = "error",
+            }
+          }
+        }
+
+        stage.match {
+          selector = "{job=\"syslog\"} |~ `(?i)\\b(fatal|crit|critical|emerg|emergency|panic|alert)\\b`"
+          stage.static_labels {
+            values = {
+              level = "fatal",
+            }
+          }
+        }
+
+        forward_to = [loki.write.local_loki.receiver]
       }
 
       loki.write "local_loki" {
@@ -312,6 +349,70 @@ write_files:
         "version": 1,
         "refresh": "15s",
         "time": { "from": "now-1h", "to": "now" },
+        "templating": {
+          "list": [
+            {
+              "name": "level",
+              "label": "Log Level",
+              "type": "custom",
+              "query": "info,warn,error,fatal",
+              "multi": true,
+              "includeAll": true,
+              "current": {
+                "selected": true,
+                "text": ["All"],
+                "value": ["$__all"]
+              },
+              "options": [
+                { "selected": true, "text": "All", "value": "$__all" },
+                { "selected": false, "text": "info", "value": "info" },
+                { "selected": false, "text": "warn", "value": "warn" },
+                { "selected": false, "text": "error", "value": "error" },
+                { "selected": false, "text": "fatal", "value": "fatal" }
+              ]
+            },
+            {
+              "name": "filename",
+              "label": "Log Source",
+              "type": "query",
+              "datasource": { "type": "loki", "uid": "loki" },
+              "definition": "label_values({job=\"syslog\"}, filename)",
+              "query": {
+                "label": "filename",
+                "refId": "LokiVariableQueryEditor-VariableQuery",
+                "stream": "{job=\"syslog\"}",
+                "type": 1
+              },
+              "multi": true,
+              "includeAll": true,
+              "refresh": 1,
+              "sort": 1,
+              "current": {
+                "selected": true,
+                "text": ["All"],
+                "value": ["$__all"]
+              }
+            },
+            {
+              "name": "search",
+              "label": "Search (text / regex)",
+              "type": "textbox",
+              "query": "",
+              "current": {
+                "selected": false,
+                "text": "",
+                "value": ""
+              }
+            },
+            {
+              "name": "filters",
+              "label": "Loki Filters",
+              "type": "adhoc",
+              "datasource": { "type": "loki", "uid": "loki" },
+              "filters": []
+            }
+          ]
+        },
         "panels": [
           {
             "id": 1,
@@ -393,7 +494,7 @@ write_files:
             "id": 7,
             "type": "timeseries",
             "title": "UserGate: CPU / RAM / log disk (%)",
-            "gridPos": { "x": 0, "y": 20, "w": 16, "h": 8 },
+            "gridPos": { "x": 0, "y": 28, "w": 16, "h": 8 },
             "datasource": { "type": "prometheus", "uid": "victoriametrics" },
             "targets": [
               { "refId": "A", "expr": "usergate_cpu_percent{job=\"ugw\"}", "legendFormat": "CPU" },
@@ -406,7 +507,7 @@ write_files:
             "id": 8,
             "type": "state-timeline",
             "title": "UserGate SNMP availability",
-            "gridPos": { "x": 16, "y": 20, "w": 8, "h": 8 },
+            "gridPos": { "x": 16, "y": 28, "w": 8, "h": 8 },
             "datasource": { "type": "prometheus", "uid": "victoriametrics" },
             "targets": [{ "refId": "A", "expr": "up{job=\"ugw\"}", "legendFormat": "UGW" }],
             "fieldConfig": {
@@ -440,23 +541,86 @@ write_files:
             "id": 9,
             "type": "logs",
             "title": "UserGate syslog",
-            "gridPos": { "x": 0, "y": 28, "w": 24, "h": 10 },
+            "gridPos": { "x": 0, "y": 36, "w": 24, "h": 10 },
             "datasource": { "type": "loki", "uid": "loki" },
-            "targets": [{ "refId": "A", "expr": "{job=\"syslog\",filename=\"/var/log/remote/${ugw_ip}.log\"}" }],
-            "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "{job=\"syslog\",filename=\"/var/log/remote/${ugw_ip}.log\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\""
+              }
+            ],
+            "options": {
+              "showTime": true,
+              "showLabels": true,
+              "showCommonLabels": false,
+              "wrapLogMessage": true,
+              "prettifyLogMessage": true,
+              "enableLogDetails": true,
+              "dedupStrategy": "none",
+              "sortOrder": "Descending"
+            }
+          },
+          {
+            "id": 10,
+            "type": "timeseries",
+            "title": "Log Volume by Level",
+            "gridPos": { "x": 0, "y": 12, "w": 24, "h": 6 },
+            "datasource": { "type": "loki", "uid": "loki" },
+            "targets": [
+              {
+                "refId": "A",
+                "expr": "sum by (level) (count_over_time({job=\"syslog\",filename=~\"$${filename:regex}\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\" [$__interval]))",
+                "legendFormat": "{{level}}"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "custom": {
+                  "drawStyle": "bars",
+                  "fillOpacity": 80,
+                  "stacking": { "mode": "normal", "group": "A" }
+                }
+              },
+              "overrides": [
+                {
+                  "matcher": { "id": "byName", "options": "info" },
+                  "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }]
+                },
+                {
+                  "matcher": { "id": "byName", "options": "warn" },
+                  "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "yellow" } }]
+                },
+                {
+                  "matcher": { "id": "byName", "options": "error" },
+                  "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+                },
+                {
+                  "matcher": { "id": "byName", "options": "fatal" },
+                  "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "purple" } }]
+                }
+              ]
+            }
           },
           {
             "id": 6,
             "type": "logs",
             "title": "Remote Syslog (Loki)",
-            "gridPos": { "x": 0, "y": 12, "w": 24, "h": 10 },
+            "gridPos": { "x": 0, "y": 18, "w": 24, "h": 10 },
             "datasource": { "type": "loki", "uid": "loki" },
             "targets": [
-              { "refId": "A", "expr": "{job=\"syslog\"}" }
+              {
+                "refId": "A",
+                "expr": "{job=\"syslog\",filename=~\"$${filename:regex}\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\""
+              }
             ],
             "options": {
               "showTime": true,
+              "showLabels": true,
+              "showCommonLabels": false,
               "wrapLogMessage": true,
+              "prettifyLogMessage": true,
+              "enableLogDetails": true,
+              "dedupStrategy": "none",
               "sortOrder": "Descending"
             }
           }
