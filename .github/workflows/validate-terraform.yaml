@@ -1,13 +1,22 @@
-
-name: Terraform Validate
+name: Terraform CI
 
 on:
   pull_request:
     paths:
       - 'terraform/**'
+      - 'cloud-init/**'
+      - 'scripts/**'
+      - 'tests/test_ugw_bootstrap.py'
+      - '.github/workflows/validate-terraform.yaml'
+      - '.github/actions/setup-terraform-env/**'
   push:
     paths:
       - 'terraform/**'
+      - 'cloud-init/**'
+      - 'scripts/**'
+      - 'tests/test_ugw_bootstrap.py'
+      - '.github/workflows/validate-terraform.yaml'
+      - '.github/actions/setup-terraform-env/**'
 
 permissions:
   contents: read
@@ -16,13 +25,13 @@ env:
   TF_IN_AUTOMATION: "true"
   TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
 
-defaults:
-  run:
-    working-directory: terraform
-
 jobs:
   validate:
+    name: Validate & Test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
 
     steps:
       - name: Checkout
@@ -30,6 +39,8 @@ jobs:
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
 
       - name: Create cache directory
         run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
@@ -43,7 +54,6 @@ jobs:
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Create dummy OpenStack configuration
-        working-directory: terraform
         run: |
           cat > clouds.yml <<'EOF'
           clouds:
@@ -59,12 +69,89 @@ jobs:
               identity_api_version: 3
               auth_type: password
           EOF
-      
+
       - name: Check formatting
         run: terraform fmt -check -recursive
 
-      - name: Initialize
+      - name: Initialize (root)
         run: terraform init -backend=false -input=false -lockfile=readonly
 
-      - name: Validate
+      - name: Validate (root)
         run: terraform validate -no-color
+
+      - name: Test (root)
+        run: terraform test -no-color -var-file=environments/test/networks.tfvars -var-file=environments/test/compute.tfvars
+
+      - name: Initialize (public-ip)
+        working-directory: terraform/public-ip
+        run: terraform init -backend=false -input=false
+
+      - name: Validate (public-ip)
+        working-directory: terraform/public-ip
+        run: terraform validate -no-color
+
+      - name: Test (public-ip)
+        working-directory: terraform/public-ip
+        run: terraform test -no-color
+
+      - name: Test ugw-bootstrap.py
+        working-directory: .
+        run: python3 tests/test_ugw_bootstrap.py
+
+  plan:
+    name: Terraform Plan (test)
+    needs: validate
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: terraform-plan-test-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform environment
+        uses: ./.github/actions/setup-terraform-env
+        with:
+          workspace: test
+          aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          clouds_yaml: ${{ secrets.CLOUDS_YAML }}
+          secrets_tfvars: ${{ secrets.TF_SECRETS_TFVARS }}
+          ssh_public_keys: ${{ secrets.SSH_PUBLIC_KEYS }}
+          tls_fullchain_pem: ${{ secrets.TLS_FULLCHAIN_PEM }}
+          tls_privkey_pem: ${{ secrets.TLS_PRIVKEY_PEM }}
+
+      - name: Terraform Plan
+        working-directory: terraform
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          set +e
+          terraform plan \
+            -input=false \
+            -no-color \
+            -lock-timeout=5m \
+            -detailed-exitcode \
+            -var-file=environments/test/networks.tfvars \
+            -var-file=environments/test/compute.tfvars
+          exit_code=$?
+          set -e
+
+          {
+            echo "### Terraform Plan (\`test\`)"
+            if [[ "$exit_code" -eq 0 ]]; then
+              echo "No changes. Infrastructure is up-to-date."
+            elif [[ "$exit_code" -eq 2 ]]; then
+              echo "Changes detected."
+            else
+              echo "Plan failed with exit code ${exit_code}."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$exit_code" -ne 0 && "$exit_code" -ne 2 ]]; then
+            exit "$exit_code"
+          fi

@@ -11,3 +11,4 @@
 /terraform/**/*secrets*.tfvars
 
 /.vscode/*
+__pycache__/

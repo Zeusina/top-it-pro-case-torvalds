@@ -1,0 +1,89 @@
+name: CD Deploy Stand
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment / Terraform workspace
+        type: choice
+        required: true
+        default: test
+        options:
+          - test
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+
+jobs:
+  deploy:
+    name: Deploy (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 45
+    concurrency:
+      group: cd-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform environment
+        uses: ./.github/actions/setup-terraform-env
+        with:
+          workspace: ${{ inputs.environment }}
+          aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          clouds_yaml: ${{ secrets.CLOUDS_YAML }}
+          secrets_tfvars: ${{ secrets.TF_SECRETS_TFVARS }}
+          ssh_public_keys: ${{ secrets.SSH_PUBLIC_KEYS }}
+          require_ssh_keys: "true"
+          tls_fullchain_pem: ${{ secrets.TLS_FULLCHAIN_PEM }}
+          tls_privkey_pem: ${{ secrets.TLS_PRIVKEY_PEM }}
+
+      - name: Terraform Plan
+        working-directory: terraform
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          TARGET_ENV: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          terraform plan \
+            -input=false \
+            -no-color \
+            -lock-timeout=5m \
+            -out=tfplan \
+            -var-file="environments/${TARGET_ENV}/networks.tfvars" \
+            -var-file="environments/${TARGET_ENV}/compute.tfvars"
+
+      - name: Terraform Apply
+        working-directory: terraform
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          terraform apply \
+            -input=false \
+            -no-color \
+            -lock-timeout=5m \
+            -auto-approve \
+            tfplan
+
+      - name: Write summary
+        if: always()
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### CD Deploy (\`${TARGET_ENV}\`)"
+            echo "- Status: **${JOB_STATUS}**"
+            echo "- Triggered by: \`${GITHUB_ACTOR}\`"
+            echo "- Ref: \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA::7}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
