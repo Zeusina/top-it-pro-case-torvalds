@@ -86,6 +86,11 @@ resource "openstack_compute_instance_v2" "this" { # Server
       )
       error_message = "network_order must contain every network exactly once."
     }
+
+    precondition {
+      condition     = alltrue([for id in var.wait_for : id != ""])
+      error_message = "wait_for dependencies must be resolved before creating the instance."
+    }
   }
 
   block_device {

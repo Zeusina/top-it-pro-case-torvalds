@@ -66,6 +66,12 @@ variable "user_data" {
   description = "Cloud-init user data passed to the instance."
 }
 
+variable "wait_for" {
+  type        = list(string)
+  default     = []
+  description = "Values that must be resolved before creating the compute instance, while allowing volumes and ports to be created earlier."
+}
+
 variable "networks" {
   type = map(object({
     # Ожидаем либо port id либо network, subnet id

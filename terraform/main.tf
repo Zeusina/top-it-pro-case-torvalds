@@ -43,7 +43,7 @@ module "compute" {
   for_each = { for name, vm in var.vms : name => vm if name != "ugw" }
   source   = "./modules/compute"
 
-  depends_on = [terraform_data.ugw_bootstrap]
+  wait_for = [for b in terraform_data.ugw_bootstrap : b.id]
 
   name               = each.key
   image_name         = each.value.image_name
