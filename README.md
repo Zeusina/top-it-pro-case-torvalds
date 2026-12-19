@@ -319,8 +319,8 @@ UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD=
 В репозитории настроены три workflow:
 
 - **Terraform CI** (`.github/workflows/validate-terraform.yaml`) — запускается на `push` и `pull_request` при изменениях в `terraform/`, `cloud-init/`, `scripts/`, `tests/test_ugw_bootstrap.py` или самих workflow:
-  - `validate`: `terraform fmt -check`, `terraform validate`, `terraform test` (для `terraform/` и `terraform/public-ip/`) и `python3 tests/test_ugw_bootstrap.py`.
-  - `plan`: подключается к S3 backend (workspace `test`) и запускает `terraform plan` с выводом результата в Job Summary (пропускается для PR из форков).
+  - `validate`: на `push` и `pull_request` запускает `terraform fmt -check`, `terraform validate`, `terraform test` (для `terraform/` и `terraform/public-ip/`) и `python3 tests/test_ugw_bootstrap.py`.
+  - `plan`: только на `pull_request` (кроме форков) подключается к S3 backend (workspace `test`) и запускает `terraform plan` со статусом в Job Summary.
 - **CD Deploy Stand** (`.github/workflows/cd-deploy.yaml`) — ручной запуск по кнопке (`Actions → CD Deploy Stand → Run workflow`): выполняет `terraform plan -out=tfplan` и `terraform apply` для выбранного окружения (`test`).
 - **CD Destroy Stand** (`.github/workflows/cd-destroy.yaml`) — ручное удаление стенда по кнопке (`Actions → CD Destroy Stand → Run workflow`): требует ввести `destroy` в поле подтверждения и выполняет `terraform destroy`. Отдельный state публичного IP (`terraform/public-ip`) при этом не затрагивается.
 

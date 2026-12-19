@@ -101,7 +101,7 @@ jobs:
   plan:
     name: Terraform Plan (test)
     needs: validate
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     concurrency:
       group: terraform-plan-test-${{ github.ref }}
@@ -137,8 +137,8 @@ jobs:
             -lock-timeout=5m \
             -detailed-exitcode \
             -var-file=environments/test/networks.tfvars \
-            -var-file=environments/test/compute.tfvars | tee /tmp/tfplan.txt
-          exit_code=${PIPESTATUS[0]}
+            -var-file=environments/test/compute.tfvars
+          exit_code=$?
           set -e
 
           {
@@ -150,13 +150,6 @@ jobs:
             else
               echo "Plan failed with exit code ${exit_code}."
             fi
-            echo ""
-            echo "<details><summary>Show plan output</summary>"
-            echo ""
-            echo '```hcl'
-            tail -n 500 /tmp/tfplan.txt
-            echo '```'
-            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$exit_code" -ne 0 && "$exit_code" -ne 2 ]]; then

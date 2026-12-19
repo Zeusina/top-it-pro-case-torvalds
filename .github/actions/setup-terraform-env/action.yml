@@ -55,6 +55,64 @@ runs:
         restore-keys: |
           terraform-providers-${{ runner.os }}-${{ runner.arch }}-
 
+    - name: Mask sensitive values from multiline secrets
+      shell: bash
+      env:
+        CLOUDS_YAML: ${{ inputs.clouds_yaml }}
+        SECRETS_TFVARS: ${{ inputs.secrets_tfvars }}
+        TLS_PRIVKEY_PEM: ${{ inputs.tls_privkey_pem }}
+      run: |
+        python3 - <<'PY'
+        import os
+        import re
+
+        masks = set()
+
+        def add_mask(value: str, min_len: int = 4) -> None:
+            v = value.strip()
+            if len(v) >= min_len and "\n" not in v and "\r" not in v:
+                masks.add(v)
+
+        # 1. CLOUDS_YAML: mask values of sensitive keys (password, secret, token, key, project_id)
+        for line in os.environ.get("CLOUDS_YAML", "").splitlines():
+            m = re.match(
+                r"^\s*([A-Za-z0-9_.-]*(?:password|secret|token|key|project_id)[A-Za-z0-9_.-]*)\s*:\s*(.+?)\s*$",
+                line,
+                re.IGNORECASE,
+            )
+            if m:
+                raw = m.group(2).strip()
+                if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+                    raw = raw[1:-1]
+                add_mask(raw, min_len=4)
+
+        # 2. TF_SECRETS_TFVARS: mask values of sensitive keys and admin_ips entries
+        tfvars = os.environ.get("SECRETS_TFVARS", "")
+        for line in tfvars.splitlines():
+            m = re.match(
+                r"^\s*([A-Za-z0-9_]*(?:password|secret|token|pin|license_[A-Za-z0-9_]+)[A-Za-z0-9_]*)\s*=\s*\"([^\"]+)\"",
+                line,
+                re.IGNORECASE,
+            )
+            if m:
+                add_mask(m.group(2), min_len=4)
+
+        admin_ips_match = re.search(r"\badmin_ips\s*=\s*\[([^\]]*)\]", tfvars, re.DOTALL)
+        if admin_ips_match:
+            for ip in re.findall(r"\"([^\"]+)\"", admin_ips_match.group(1)):
+                if ip.strip() not in ("0.0.0.0/0",):
+                    add_mask(ip, min_len=7)
+
+        # 3. TLS_PRIVKEY_PEM: mask every non-header line of the private key
+        for line in os.environ.get("TLS_PRIVKEY_PEM", "").splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("-----"):
+                add_mask(stripped, min_len=8)
+
+        for value in sorted(masks):
+            print(f"::add-mask::{value}")
+        PY
+
     - name: Write Terraform credentials and config files
       shell: bash
       env:
