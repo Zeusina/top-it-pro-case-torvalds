@@ -313,3 +313,27 @@ UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD=
 - `APP2_IP` — внутренний IP `app2` (по умолчанию `10.10.20.12`).
 - `SIEM_IP` — внутренний IP `siem` (по умолчанию `10.10.30.12`).
 - `CHECK_SIEM` — выполнять ли проверки `siem` (`1` по умолчанию; задайте `0`, чтобы пропустить).
+
+### CI/CD (GitHub Actions)
+
+В репозитории настроены три workflow:
+
+- **Terraform CI** (`.github/workflows/validate-terraform.yaml`) — запускается на `push` и `pull_request` при изменениях в `terraform/`, `cloud-init/`, `scripts/`, `tests/test_ugw_bootstrap.py` или самих workflow:
+  - `validate`: `terraform fmt -check`, `terraform validate`, `terraform test` (для `terraform/` и `terraform/public-ip/`) и `python3 tests/test_ugw_bootstrap.py`.
+  - `plan`: подключается к S3 backend (workspace `test`) и запускает `terraform plan` с выводом результата в Job Summary (пропускается для PR из форков).
+- **CD Deploy Stand** (`.github/workflows/cd-deploy.yaml`) — ручной запуск по кнопке (`Actions → CD Deploy Stand → Run workflow`): выполняет `terraform plan -out=tfplan` и `terraform apply` для выбранного окружения (`test`).
+- **CD Destroy Stand** (`.github/workflows/cd-destroy.yaml`) — ручное удаление стенда по кнопке (`Actions → CD Destroy Stand → Run workflow`): требует ввести `destroy` в поле подтверждения и выполняет `terraform destroy`. Отдельный state публичного IP (`terraform/public-ip`) при этом не затрагивается.
+
+#### Необходимые GitHub Actions Secrets
+
+Добавьте секреты в `Settings → Secrets and variables → Actions → Repository secrets` (чтобы они были доступны и для CI `plan`, и для CD `deploy`/`destroy`; при желании для CD можно дополнительно настроить правила одобрения в `Settings → Environments → test`):
+
+| Секрет | Обязателен | Назначение |
+|---|---|---|
+| `AWS_ACCESS_KEY_ID` | Да | Ключ доступа к S3 Selectel (state backend) |
+| `AWS_SECRET_ACCESS_KEY` | Да | Секретный ключ к S3 Selectel (state backend) |
+| `CLOUDS_YAML` | Да | Содержимое файла `terraform/clouds.yml` |
+| `TF_SECRETS_TFVARS` | Да | Содержимое файла `terraform/secrets.auto.tfvars` |
+| `SSH_PUBLIC_KEYS` | Для Deploy (рекомендуется для CI Plan) | Публичные SSH-ключи (по одному в строке), записываются в `keys/*.pub` |
+| `TLS_FULLCHAIN_PEM` | Опционально (в паре с `TLS_PRIVKEY_PEM`) | Содержимое `certs/fullchain.pem` |
+| `TLS_PRIVKEY_PEM` | Опционально (в паре с `TLS_FULLCHAIN_PEM`) | Содержимое `certs/privkey.pem` |

@@ -1,0 +1,132 @@
+name: Setup Terraform Environment
+description: Installs Terraform, restores provider cache, materializes secret files, and initializes the S3 backend.
+
+inputs:
+  workspace:
+    description: Terraform workspace name
+    required: false
+    default: test
+  aws_access_key_id:
+    description: Selectel S3 access key ID
+    required: true
+  aws_secret_access_key:
+    description: Selectel S3 secret access key
+    required: true
+  clouds_yaml:
+    description: Contents of terraform/clouds.yml
+    required: true
+  secrets_tfvars:
+    description: Contents of terraform/secrets.auto.tfvars
+    required: true
+  ssh_public_keys:
+    description: Newline-separated SSH public keys written to keys/*.pub
+    required: false
+    default: ""
+  require_ssh_keys:
+    description: Fail if ssh_public_keys is empty
+    required: false
+    default: "false"
+  tls_fullchain_pem:
+    description: Optional contents of certs/fullchain.pem
+    required: false
+    default: ""
+  tls_privkey_pem:
+    description: Optional contents of certs/privkey.pem
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_wrapper: false
+
+    - name: Create plugin cache directory
+      shell: bash
+      run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+    - name: Cache Terraform providers
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+        key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('terraform/.terraform.lock.hcl') }}
+        restore-keys: |
+          terraform-providers-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Write Terraform credentials and config files
+      shell: bash
+      env:
+        CLOUDS_YAML: ${{ inputs.clouds_yaml }}
+        SECRETS_TFVARS: ${{ inputs.secrets_tfvars }}
+        SSH_PUBLIC_KEYS: ${{ inputs.ssh_public_keys }}
+        REQUIRE_SSH_KEYS: ${{ inputs.require_ssh_keys }}
+        TLS_FULLCHAIN_PEM: ${{ inputs.tls_fullchain_pem }}
+        TLS_PRIVKEY_PEM: ${{ inputs.tls_privkey_pem }}
+      run: |
+        set -euo pipefail
+
+        if [[ -z "${CLOUDS_YAML}" ]]; then
+          echo "::error::Secret CLOUDS_YAML is empty or not configured."
+          exit 1
+        fi
+        if [[ -z "${SECRETS_TFVARS}" ]]; then
+          echo "::error::Secret TF_SECRETS_TFVARS is empty or not configured."
+          exit 1
+        fi
+
+        umask 077
+        printf '%s\n' "$CLOUDS_YAML" > terraform/clouds.yml
+        printf '%s\n' "$SECRETS_TFVARS" > terraform/secrets.auto.tfvars
+
+        mkdir -p keys
+        rm -f keys/*.pub
+        key_idx=0
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          trimmed="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ -n "$trimmed" ]]; then
+            key_idx=$((key_idx + 1))
+            printf '%s\n' "$trimmed" > "keys/key-$(printf '%02d' "$key_idx").pub"
+          fi
+        done <<< "$SSH_PUBLIC_KEYS"
+
+        if [[ "$REQUIRE_SSH_KEYS" == "true" && "$key_idx" -eq 0 ]]; then
+          echo "::error::Secret SSH_PUBLIC_KEYS is empty; refusing to proceed without SSH public keys."
+          exit 1
+        fi
+
+        if [[ -n "$TLS_FULLCHAIN_PEM" && -n "$TLS_PRIVKEY_PEM" ]]; then
+          mkdir -p certs
+          printf '%s\n' "$TLS_FULLCHAIN_PEM" > certs/fullchain.pem
+          printf '%s\n' "$TLS_PRIVKEY_PEM" > certs/privkey.pem
+          chmod 600 certs/privkey.pem
+        elif [[ -n "$TLS_FULLCHAIN_PEM" || -n "$TLS_PRIVKEY_PEM" ]]; then
+          echo "::error::Both TLS_FULLCHAIN_PEM and TLS_PRIVKEY_PEM must be set together, or both omitted."
+          exit 1
+        fi
+
+    - name: Initialize Terraform
+      shell: bash
+      working-directory: terraform
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws_access_key_id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws_secret_access_key }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${AWS_ACCESS_KEY_ID}" || -z "${AWS_SECRET_ACCESS_KEY}" ]]; then
+          echo "::error::Secrets AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be configured."
+          exit 1
+        fi
+        terraform init -input=false -lockfile=readonly
+
+    - name: Select Terraform workspace
+      shell: bash
+      working-directory: terraform
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws_access_key_id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws_secret_access_key }}
+        TF_WORKSPACE_NAME: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        terraform workspace select -or-create "$TF_WORKSPACE_NAME"
