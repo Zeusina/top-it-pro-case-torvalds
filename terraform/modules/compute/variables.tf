@@ -62,6 +62,7 @@ variable "network_order" {
 variable "user_data" {
   type        = string
   default     = null
+  sensitive   = true
   description = "Cloud-init user data passed to the instance."
 }
 

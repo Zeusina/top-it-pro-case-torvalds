@@ -59,7 +59,8 @@ jobs:
             -lock-timeout=5m \
             -out=tfplan \
             -var-file="environments/${TARGET_ENV}/networks.tfvars" \
-            -var-file="environments/${TARGET_ENV}/compute.tfvars"
+            -var-file="environments/${TARGET_ENV}/compute.tfvars" >/dev/null
+          echo "Terraform plan generated successfully (output suppressed in logs)."
 
       - name: Terraform Apply
         working-directory: terraform

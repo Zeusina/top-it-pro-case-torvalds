@@ -10,6 +10,8 @@ on:
       - '.github/workflows/validate-terraform.yaml'
       - '.github/actions/setup-terraform-env/**'
   push:
+    branches:
+      - main
     paths:
       - 'terraform/**'
       - 'cloud-init/**'

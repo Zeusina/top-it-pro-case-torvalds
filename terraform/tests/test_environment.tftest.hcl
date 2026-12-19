@@ -63,17 +63,17 @@ run "cloud_init" {
   }
 
   assert {
-    condition     = startswith(openstack_compute_instance_v2.this.user_data, "#cloud-config\n") && yamldecode(openstack_compute_instance_v2.this.user_data).hostname == "app" && contains(yamldecode(openstack_compute_instance_v2.this.user_data).packages, "nginx")
+    condition     = nonsensitive(startswith(openstack_compute_instance_v2.this.user_data, "#cloud-config\n") && yamldecode(openstack_compute_instance_v2.this.user_data).hostname == "app" && contains(yamldecode(openstack_compute_instance_v2.this.user_data).packages, "nginx"))
     error_message = "The rendered cloud-init must be passed to the instance."
   }
 
   assert {
-    condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[1].ssh_authorized_keys == ["ssh-ed25519 example key"]
+    condition     = nonsensitive(yamldecode(openstack_compute_instance_v2.this.user_data).users[1].ssh_authorized_keys == ["ssh-ed25519 example key"])
     error_message = "The app1 cloud-init must contain the supplied SSH keys."
   }
 
   assert {
-    condition = (
+    condition = nonsensitive(
       strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic \"Linux-dash\";") &&
       strcontains(openstack_compute_instance_v2.this.user_data, "location /dash/") &&
       strcontains(openstack_compute_instance_v2.this.user_data, "auth_basic_user_file /etc/nginx/.dash-htpasswd;")
@@ -82,7 +82,7 @@ run "cloud_init" {
   }
 
   assert {
-    condition = (
+    condition = nonsensitive(
       strcontains(openstack_compute_instance_v2.this.user_data, "listen 8082;") &&
       strcontains(openstack_compute_instance_v2.this.user_data, "location = / { return 301 https://$host/whoami$is_args$args; }") &&
       strcontains(openstack_compute_instance_v2.this.user_data, "location ^~ /__ugw_https_root/ { return 404; }") &&
@@ -113,7 +113,7 @@ run "cloud_init_ssh_keys" {
   }
 
   assert {
-    condition     = yamldecode(openstack_compute_instance_v2.this.user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 example key"] && contains(yamldecode(openstack_compute_instance_v2.this.user_data).packages, "prometheus-node-exporter")
+    condition     = nonsensitive(yamldecode(openstack_compute_instance_v2.this.user_data).users[0].ssh_authorized_keys == ["ssh-ed25519 example key"] && contains(yamldecode(openstack_compute_instance_v2.this.user_data).packages, "prometheus-node-exporter"))
     error_message = "The rendered app2 cloud-init must contain the supplied SSH keys and prometheus-node-exporter."
   }
 }
@@ -146,7 +146,7 @@ run "monitoring_memory_settings" {
   }
 
   assert {
-    condition = (
+    condition = nonsensitive(
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.mem_limit == "1g" &&
       contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.ports, "10.10.30.12:3000:3000") &&
       contains(yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/compose.yaml"])).services.grafana.environment, "GF_SERVER_ROOT_URL=https://example.com/grafana/") &&
@@ -160,7 +160,7 @@ run "monitoring_memory_settings" {
   }
 
   assert {
-    condition = (
+    condition = nonsensitive(
       anytrue([for command in yamldecode(openstack_compute_instance_v2.this.user_data).runcmd :
         strcontains(command, "https://grafana.com/api/dashboards/1860/revisions/latest/download") &&
         strcontains(command, "victoriametrics") &&
@@ -178,7 +178,7 @@ run "monitoring_memory_settings" {
   }
 
   assert {
-    condition = (
+    condition = nonsensitive(
       yamldecode(one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.content if f.path == "/opt/monitoring/snmp/snmp.yml"])).auths.ugw_v3.security_level == "authPriv" &&
       one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.owner if f.path == "/opt/monitoring/snmp/snmp.yml"]) == "root:root" &&
       one([for f in yamldecode(openstack_compute_instance_v2.this.user_data).write_files : f.permissions if f.path == "/opt/monitoring/snmp/snmp.yml"]) == "0400" &&
