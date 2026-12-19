@@ -193,7 +193,7 @@ class MonitoringAPI:
 
 monitoring = MonitoringAPI()
 bootstrap.configure_monitoring(monitoring, "10.10.30.12", "auth-password", "priv-password")
-assert monitoring.zone["services_access"][0] == {"service_id": 2, "enabled": True, "allowed_ips": [["list_id", 42]]}
+assert monitoring.zone["services_access"][0] == {"service_id": 2, "enabled": True, "allowed_ips": [["ip", "10.10.30.12"]]}
 assert any(method == "v1.snmp.rule.add" and args[0]["version"] == 3 and args[0]["enabled_query"] for method, args in monitoring.calls)
 assert any(method == "v1.statistics.logexport.rule.add" and args[0]["transport"]["target"] == "10.10.30.12" for method, args in monitoring.calls)
 bootstrap.configure_monitoring(monitoring, "10.10.30.12", "auth-password", "priv-password")

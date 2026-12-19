@@ -396,7 +396,7 @@ def configure_monitoring(api, siem, auth_password, priv_password):
     if len(zones) != 1:
         raise RuntimeError("Missing or duplicate Management zone")
     zone = zones[0]
-    siem_address = api.address(siem, "SIEM")
+    siem_address = ["ip", siem]
     services = [dict(s, enabled=True, allowed_ips=[siem_address]) if s["service_id"] == 2 else s
                 for s in zone["services_access"]]
     if not any(s["service_id"] == 2 for s in services):
