@@ -14,7 +14,7 @@ flowchart TB
     UGW --- DMZ
     subgraph MGMT[mgmt 10.10.30.0/24]
         bastion[bastion .11]
-        monitoring[monitoring / siem .12]
+        monitoring[monitoring .12]
     end
     subgraph DMZ[dmz 10.10.20.0/24]
         app1[app1 .11]
@@ -22,15 +22,14 @@ flowchart TB
     end
 ```
 
-| VM | Образ | Flavor | Сеть и адрес | Cloud-init |
-|---|---|---|---|---|
-| `ugw` | `ngfw-sys` (shared) | `PRC20.4-8192` | mgmt и dmz (адрес шлюза подсети), wan | `ugw.yaml.tftpl` |
-| `app1` | Ubuntu 26.04 LTS | `PRC20.2-2048` | dmz `10.10.20.11` | `app1.yaml.tftpl` |
-| `app2` | Ubuntu 26.04 LTS | `PRC20.2-2048` | dmz `10.10.20.12` | `app2.yaml.tftpl` |
-| `bastion` | Ubuntu 26.04 LTS | `PRC20.2-2048` | mgmt `10.10.30.11` | `bastion.yaml.tftpl` |
-| `monitoring` | Ubuntu 26.04 LTS | `PRC20.2-2048` | mgmt `10.10.30.12` | `siem.yaml.tftpl` |
+| VM | Образ | Flavor | Сеть и адрес | Cloud-init              |
+|---|---|---|---|-------------------------|
+| `ugw` | `ngfw-sys` (shared) | `PRC20.4-8192` | mgmt и dmz (адрес шлюза подсети), wan | `ugw.yaml.tftpl`        |
+| `app1` | Ubuntu 26.04 LTS | `PRC20.2-2048` | dmz `10.10.20.11` | `app1.yaml.tftpl`       |
+| `app2` | Ubuntu 26.04 LTS | `PRC20.2-2048` | dmz `10.10.20.12` | `app2.yaml.tftpl`       |
+| `bastion` | Ubuntu 26.04 LTS | `PRC20.2-2048` | mgmt `10.10.30.11` | `bastion.yaml.tftpl`    |
+| `monitoring` | Ubuntu 26.04 LTS | `PRC20.2-2048` | mgmt `10.10.30.12` | `monitoring.yaml.tftpl` |
 
-Все VM размещаются в зоне `ru-3b`, получают диск 20 ГБ и по умолчанию создаются **прерываемыми** (тег `preemptible`): облако может их остановить.
 
 ## 3. Структура
 
@@ -107,17 +106,17 @@ Bootstrap запускается повторно, если изменились
 
 ## 7. Переменные
 
-| Переменная | Описание | Ограничение |
-|---|---|---|
-| `networks` | сети и их CIDR | |
-| `vms` | описание VM | только `user_data` или `user_data_template`; `fixed_ip` нельзя вместе с `gateway = true` |
-| `domain` | доменное имя сервисов | корректный hostname |
-| `dash_username` | логин Linux-dash | 1–64 символа: латиница, цифры, `.`, `_`, `-` |
-| `dash_password` | пароль Linux-dash | от 16 символов, одна строка |
-| `grafana_admin_password` | пароль Grafana | 16–128 символов: латиница, цифры, `_`, `-` |
-| `ugw_init` | пароль и лицензия UGW | все поля заполнены, в одну строку |
-| `admin_ips` | кому доступны админ-сервисы | минимум один IPv4 или CIDR |
-| `siem_ip` | адрес SIEM | по умолчанию `10.10.30.12` |
+| Переменная               | Описание                    | Ограничение |
+|--------------------------|-----------------------------|---|
+| `networks`               | сети и их CIDR              | |
+| `vms`                    | описание VM                 | только `user_data` или `user_data_template`; `fixed_ip` нельзя вместе с `gateway = true` |
+| `domain`                 | доменное имя сервисов       | корректный hostname |
+| `dash_username`          | логин Linux-dash            | 1–64 символа: латиница, цифры, `.`, `_`, `-` |
+| `dash_password`          | пароль Linux-dash           | от 16 символов, одна строка |
+| `grafana_admin_password` | пароль Grafana              | 16–128 символов: латиница, цифры, `_`, `-` |
+| `ugw_init`               | пароль и лицензия UGW       | все поля заполнены, в одну строку |
+| `admin_ips`              | кому доступны админ-сервисы | минимум один IPv4 или CIDR |
+| `monitoring_ip`          | адрес monitoring            | по умолчанию `10.10.30.12` |
 
 ## 8. Развёртывание
 
@@ -168,7 +167,7 @@ cd public-ip && terraform test
 
 Они проверяют рендер cloud-init, состав сетей и VM, статические IP, порядок интерфейсов, валидацию переменных и повторное использование публичного порта.
 
-GitHub Actions при изменениях в `terraform/**` выполняет `fmt -check`, `init -backend=false` и `validate`. `terraform test` в CI не запускается.
+Кроме того, при любых изменениях в папке `terraform/` GitHub Actions автоматически проверяет форматирование кода (`fmt -check`), инициализирует проект без подключения к state (`init -backend=false`) и проверяет конфигурацию на ошибки (`validate`). 
 
 ## 10. Безопасность и ограничения
 
