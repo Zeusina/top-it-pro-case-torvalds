@@ -8,8 +8,8 @@ DASH_PASSWORD="${DASH_PASSWORD:?Не задана переменная DASH_PASS
 BASTION_SSH_PORT="${BASTION_PORT:-2222}"
 APP1_IP="${APP1_IP:-10.10.20.11}"
 APP2_IP="${APP2_IP:-10.10.20.12}"
-SIEM_IP="${SIEM_IP:-10.10.30.12}"
-CHECK_SIEM="${CHECK_SIEM:-1}"
+MONITORING_IP="${MONITORING_IP:-10.10.30.12}"
+CHECK_MONITORING="${CHECK_MONITORING:-1}"
 TRACE_ID="check-$(date +%s)-$$"
 FAIL=0
 
@@ -129,10 +129,10 @@ check_app2_logs() {
   fi
 }
 
-check_siem_containers() {
+check_monitoring_containers() {
   local running container
   local -a missing=()
-  running="$(ssh_via_bastion "$SIEM_IP" 'docker ps --format "{{.Names}}"' 2>/dev/null || true)"
+  running="$(ssh_via_bastion "$MONITORING_IP" 'docker ps --format "{{.Names}}"' 2>/dev/null || true)"
 
   for container in victoriametrics loki alloy grafana; do
     if ! grep -Fxq "$container" <<< "$running"; then
@@ -147,7 +147,7 @@ check_siem_containers() {
   fi
 }
 
-check_siem_health() {
+check_monitoring_health() {
   local entry name cmd
   local -a checks=(
     "rsyslog|systemctl is-active --quiet rsyslog && ss -lun | grep -qE ':514([[:space:]]|\$)'"
@@ -161,7 +161,7 @@ check_siem_health() {
   for entry in "${checks[@]}"; do
     name="${entry%%|*}"
     cmd="${entry#*|}"
-    if ssh_via_bastion "$SIEM_IP" "$cmd" >/dev/null 2>&1; then
+    if ssh_via_bastion "$MONITORING_IP" "$cmd" >/dev/null 2>&1; then
       log_ok "siem: сервис ${name} отвечает"
     else
       log_fail "siem: сервис ${name} недоступен"
@@ -169,14 +169,14 @@ check_siem_health() {
   done
 }
 
-check_siem_metrics() {
+check_monitoring_metrics() {
   local result
-  result="$(ssh_via_bastion "$SIEM_IP" 'python3 -' 2>/dev/null <<'PY' || true
+  result="$(ssh_via_bastion "$MONITORING_IP" 'python3 -' 2>/dev/null <<'PY' || true
 import json
 import urllib.request
 
 expected = {
-    ("node_exporter", "siem"),
+    ("node_exporter", "monitoring"),
     ("node_exporter", "app1"),
     ("node_exporter", "app2"),
     ("nginx_exporter", "app1"),
@@ -201,18 +201,18 @@ PY
   fi
 }
 
-check_siem_logs() {
+check_monitoring_logs() {
   local attempt syslog_ok=0 loki_ok=0 remote_log
 
   remote_log="/var/log/remote/${APP1_IP}.log"
   for attempt in 1 2 3 4; do
-    if [[ "$syslog_ok" -eq 0 ]] && ssh_via_bastion "$SIEM_IP" "tail -n 200 -- '${remote_log}' 2>/dev/null" \
+    if [[ "$syslog_ok" -eq 0 ]] && ssh_via_bastion "$MONITORING_IP" "tail -n 200 -- '${remote_log}' 2>/dev/null" \
       | grep -Fq "trace=${TRACE_ID}"; then
       syslog_ok=1
     fi
 
     if [[ "$syslog_ok" -eq 1 && "$loki_ok" -eq 0 ]]; then
-      if ssh_via_bastion "$SIEM_IP" "python3 - '${TRACE_ID}'" 2>/dev/null <<'PY'
+      if ssh_via_bastion "$MONITORING_IP" "python3 - '${TRACE_ID}'" 2>/dev/null <<'PY'
 import json
 import sys
 import time
@@ -269,11 +269,11 @@ main() {
   check_app1_logs
   check_app2_logs
 
-  if [[ "$CHECK_SIEM" == "1" ]]; then
-    check_siem_containers
-    check_siem_health
-    check_siem_metrics
-    check_siem_logs
+  if [[ "$CHECK_MONITORING" == "1" ]]; then
+    check_monitoring_containers
+    check_monitoring_health
+    check_monitoring_metrics
+    check_monitoring_logs
   fi
 
   exit "$FAIL"

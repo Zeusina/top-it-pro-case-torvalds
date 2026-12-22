@@ -42,7 +42,7 @@ write_files:
 
   - path: /etc/rsyslog.d/30-app2-forward.conf
     content: |
-      *.* @${siem_ip}:514
+      *.* @${monitoring_ip}:514
 
 runcmd:
   - systemctl restart systemd-journald

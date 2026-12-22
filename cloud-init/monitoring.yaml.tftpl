@@ -110,14 +110,14 @@ write_files:
             - targets:
                 - 127.0.0.1:8428
               labels:
-                host: siem
+                host: monitoring
 
         - job_name: node_exporter
           static_configs:
             - targets:
                 - host.docker.internal:9100
               labels:
-                host: siem
+                host: monitoring
             - targets:
                 - "${app1_ip}:9100"
               labels:
@@ -715,7 +715,7 @@ write_files:
             - GF_SERVER_SERVE_FROM_SUB_PATH=true
           ports:
             - "127.0.0.1:3000:3000"
-            - "${siem_ip}:3000:3000"
+            - "${monitoring_ip}:3000:3000"
           volumes:
             - /opt/monitoring/data/grafana:/var/lib/grafana
             - /opt/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
