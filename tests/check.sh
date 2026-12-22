@@ -141,9 +141,9 @@ check_monitoring_containers() {
   done
 
   if [[ "${#missing[@]}" -eq 0 ]]; then
-    log_ok "siem: контейнеры victoriametrics, loki, alloy, grafana запущены"
+    log_ok "monitoring: контейнеры victoriametrics, loki, alloy, grafana запущены"
   else
-    log_fail "siem: не запущены контейнеры: ${missing[*]}"
+    log_fail "monitoring: не запущены контейнеры: ${missing[*]}"
   fi
 }
 
@@ -162,9 +162,9 @@ check_monitoring_health() {
     name="${entry%%|*}"
     cmd="${entry#*|}"
     if ssh_via_bastion "$MONITORING_IP" "$cmd" >/dev/null 2>&1; then
-      log_ok "siem: сервис ${name} отвечает"
+      log_ok "monitoring: сервис ${name} отвечает"
     else
-      log_fail "siem: сервис ${name} недоступен"
+      log_fail "monitoring: сервис ${name} недоступен"
     fi
   done
 }
@@ -195,9 +195,9 @@ PY
 )"
 
   if [[ "$result" == "OK" ]]; then
-    log_ok "siem: VictoriaMetrics собирает метрики с siem, app1 (node+nginx) и app2 (node)"
+    log_ok "monitoring: VictoriaMetrics собирает метрики с monitoring, app1 (node+nginx) и app2 (node)"
   else
-    log_fail "siem: нет активных метрик в VictoriaMetrics: ${result:-ошибка запроса}"
+    log_fail "monitoring: нет активных метрик в VictoriaMetrics: ${result:-ошибка запроса}"
   fi
 }
 
@@ -243,15 +243,15 @@ PY
   done
 
   if [[ "$syslog_ok" -eq 1 ]]; then
-    log_ok "siem (rsyslog): запрос trace=${TRACE_ID} принят в ${remote_log}"
+    log_ok "monitoring (rsyslog): запрос trace=${TRACE_ID} принят в ${remote_log}"
   else
-    log_fail "siem (rsyslog): запрос trace=${TRACE_ID} не найден в ${remote_log}"
+    log_fail "monitoring (rsyslog): запрос trace=${TRACE_ID} не найден в ${remote_log}"
   fi
 
   if [[ "$loki_ok" -eq 1 ]]; then
-    log_ok "siem (Loki): запрос trace=${TRACE_ID} найден в потоке {job=\"syslog\"}"
+    log_ok "monitoring (Loki): запрос trace=${TRACE_ID} найден в потоке {job=\"syslog\"}"
   else
-    log_fail "siem (Loki): запрос trace=${TRACE_ID} не найден в Loki"
+    log_fail "monitoring (Loki): запрос trace=${TRACE_ID} не найден в Loki"
   fi
 }
 

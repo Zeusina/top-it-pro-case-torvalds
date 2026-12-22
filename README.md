@@ -280,39 +280,18 @@ sudo cat /opt/monitoring/.env
 с Grafana.com и подключает его к источнику VictoriaMetrics. Для этого SIEM
 нужен исходящий HTTPS-доступ; обновление дашборда не происходит автоматически.
 
-Конфиги и данные стека расположены в `/opt/monitoring/` (`compose.yaml`, `victoriametrics/`, `loki/`, `alloy/`, `grafana/`, `data/`), принятые syslog-файлы — в `/var/log/remote/`.
+Конфиги и данные стека расположены в `/opt/monitoring/` (`compose.yaml`, `victoriametrics/`, `loki/`, `alloy/`, `grafana/`, `data/`), принятые syslog-файлы в `/var/log/remote/`.
 
-### Проверка стенда (smoke-тесты) /tests/check.sh
+### Проверка стенда: `tests/check.sh`
 
-Скрипт проверяет публикацию веб-сервисов через шлюз `ugw`, закрытие административных портов снаружи, доступ к внутренним узлам через бастион и работу машины мониторинга `monitoring`.
-
-#### Что проверяется
-
-- Доступность панели `Linux-dash` по `https://<DOMAIN>/dash/` с Basic Auth.
-- Работу `whoami` по `https://<DOMAIN>/whoami` (`RemoteAddr` / `X-Forwarded-For`).
-- Закрытие портов `22`, `8001` (консоль `ugw`) и `8081` на внешнем интерфейсе.
-- SSH-доступ к хосту `bastion` по DNAT (порт `BASTION_PORT`, по умолчанию `2222`).
-- Доступ к `app1` и статус контейнера `whoami` на `app2` через `ProxyJump`.
-- Наличие собственных тестовых запросов (`trace=<id>`) в JSON-логе Nginx на `app1` (`/var/log/nginx/lab_access.json`, поля `remote`, `xff`, `status`, `rt`) и в логах контейнера `whoami` на `app2` (`docker logs whoami`).
-- На `monitoring` (при `CHECK_MONITORING=1`): запуск контейнеров `victoriametrics`, `loki`, `alloy`, `grafana`, готовность `rsyslog` (UDP `514`), `prometheus-node-exporter` (`9100`), HTTP health-эндпоинтов всех сервисов, наличие активных таргетов `up == 1` в VictoriaMetrics (`monitoring`, `app1` node+nginx, `app2` node) и доставку `trace=<id>` в `/var/log/remote/<APP1_IP>.log` и Loki (`{job="syslog"}`).
-
-#### Требования
-
-- Установлены `bash`, `curl`, `ssh` и `timeout`.
-- Настроен доступ по SSH-ключу для пользователя `ops` к бастиону и внутренним узлам.
-
-#### Запуск
+Скрипт `tests/check.sh` запускает smoke-проверки стенда (публикация через `ugw`, закрытые порты, SSH через бастион, логи и мониторинг). Подробное описание проверок, требований и пример вывода находятся в [docs/check.sh.md](docs/check.sh.md).
 
 ```bash
 chmod +x tests/check.sh
 UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD='<пароль>' ./tests/check.sh
 ```
-Необязательные переменные окружения:
-- `BASTION_PORT` — порт DNAT для SSH до бастиона (по умолчанию `2222`).
-- `APP1_IP` — внутренний IP `app1` (по умолчанию `10.10.20.11`).
-- `APP2_IP` — внутренний IP `app2` (по умолчанию `10.10.20.12`).
-- `MONITORING_IP` — внутренний IP `monitoring` (по умолчанию `10.10.30.12`).
-- `CHECK_MONITORING` — выполнять ли проверки `monitoring` (`1` по умолчанию; задайте `0`, чтобы пропустить).
+
+Необязательные переменные: `BASTION_PORT` (`2222`), `APP1_IP` (`10.10.20.11`), `APP2_IP` (`10.10.20.12`), `MONITORING_IP` (`10.10.30.12`), `CHECK_MONITORING` (`1`).
 
 ### CI/CD (GitHub Actions)
 
