@@ -110,14 +110,14 @@ write_files:
             - targets:
                 - 127.0.0.1:8428
               labels:
-                host: siem
+                host: monitoring
 
         - job_name: node_exporter
           static_configs:
             - targets:
                 - host.docker.internal:9100
               labels:
-                host: siem
+                host: monitoring
             - targets:
                 - "${app1_ip}:9100"
               labels:
@@ -261,7 +261,7 @@ write_files:
         }
 
         stage.match {
-          selector = "{job=\"syslog\"} |~ `(?i)\\b(warn|warning)\\b`"
+          selector = `{job="syslog"} |~ "(?i)\\b(warn|warning)\\b"`
           stage.static_labels {
             values = {
               level = "warn",
@@ -270,7 +270,7 @@ write_files:
         }
 
         stage.match {
-          selector = "{job=\"syslog\"} |~ `(?i)\\b(err|error)\\b`"
+          selector = `{job="syslog"} |~ "(?i)\\b(err|error)\\b"`
           stage.static_labels {
             values = {
               level = "error",
@@ -279,7 +279,7 @@ write_files:
         }
 
         stage.match {
-          selector = "{job=\"syslog\"} |~ `(?i)\\b(fatal|crit|critical|emerg|emergency|panic|alert)\\b`"
+          selector = `{job="syslog"} |~ "(?i)\\b(fatal|crit|critical|emerg|emergency|panic|alert)\\b"`
           stage.static_labels {
             values = {
               level = "fatal",
@@ -358,6 +358,7 @@ write_files:
               "query": "info,warn,error,fatal",
               "multi": true,
               "includeAll": true,
+              "allValue": ".*",
               "current": {
                 "selected": true,
                 "text": ["All"],
@@ -385,6 +386,7 @@ write_files:
               },
               "multi": true,
               "includeAll": true,
+              "allValue": ".*",
               "refresh": 1,
               "sort": 1,
               "current": {
@@ -546,7 +548,7 @@ write_files:
             "targets": [
               {
                 "refId": "A",
-                "expr": "{job=\"syslog\",filename=\"/var/log/remote/${ugw_ip}.log\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\""
+                "expr": "{job=\"syslog\",filename=\"/var/log/remote/${ugw_ip}.log\",level=~`$${level:regex}`} |~ `(?i)(?:$${search})`"
               }
             ],
             "options": {
@@ -569,7 +571,7 @@ write_files:
             "targets": [
               {
                 "refId": "A",
-                "expr": "sum by (level) (count_over_time({job=\"syslog\",filename=~\"$${filename:regex}\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\" [$__interval]))",
+                "expr": "sum by (level) (count_over_time({job=\"syslog\",filename=~`$${filename:regex}`,level=~`$${level:regex}`} |~ `(?i)(?:$${search})` [$__interval]))",
                 "legendFormat": "{{level}}"
               }
             ],
@@ -610,7 +612,7 @@ write_files:
             "targets": [
               {
                 "refId": "A",
-                "expr": "{job=\"syslog\",filename=~\"$${filename:regex}\",level=~\"$${level:regex}\"} |~ \"(?i)(?:$${search})\""
+                "expr": "{job=\"syslog\",filename=~`$${filename:regex}`,level=~`$${level:regex}`} |~ `(?i)(?:$${search})`"
               }
             ],
             "options": {
@@ -713,7 +715,7 @@ write_files:
             - GF_SERVER_SERVE_FROM_SUB_PATH=true
           ports:
             - "127.0.0.1:3000:3000"
-            - "${siem_ip}:3000:3000"
+            - "${monitoring_ip}:3000:3000"
           volumes:
             - /opt/monitoring/data/grafana:/var/lib/grafana
             - /opt/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro

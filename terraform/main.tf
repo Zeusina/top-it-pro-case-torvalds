@@ -43,7 +43,7 @@ module "compute" {
   for_each = { for name, vm in var.vms : name => vm if name != "ugw" }
   source   = "./modules/compute"
 
-  depends_on = [terraform_data.ugw_bootstrap]
+  wait_for = [for b in terraform_data.ugw_bootstrap : b.id]
 
   name               = each.key
   image_name         = each.value.image_name
@@ -57,7 +57,7 @@ module "compute" {
     merge(
       each.value.user_data_template.vars,
       { ssh_public_keys = local.ssh_public_keys },
-      each.key == "monitoring" ? { domain = var.domain, siem_ip = var.siem_ip, grafana_admin_password_b64 = base64encode(var.grafana_admin_password), ugw_ip = module.network["mgmt"].subnet_gateway_ip, snmp_auth_password = var.ugw_snmp_auth_password, snmp_priv_password = var.ugw_snmp_priv_password } : {},
+      each.key == "monitoring" ? { domain = var.domain, monitoring_ip = var.monitoring_ip, grafana_admin_password_b64 = base64encode(var.grafana_admin_password), ugw_ip = module.network["mgmt"].subnet_gateway_ip, snmp_auth_password = var.ugw_snmp_auth_password, snmp_priv_password = var.ugw_snmp_priv_password } : {},
       each.key == "app1" ? { dash_username = var.dash_username, dash_password_b64 = base64encode(var.dash_password) } : {},
       each.value.user_data_template.app_ips != null ? { app_ips = each.value.user_data_template.app_ips } : {},
       each.key == "ugw" ? local.ugw_init : {}
@@ -143,7 +143,7 @@ resource "terraform_data" "ugw_bootstrap" {
     var.vms["ugw"].networks["dmz"].mac_address,
     sha256(var.ugw_init.admin_password),
     sha256(jsonencode(var.admin_ips)),
-    var.siem_ip,
+    var.monitoring_ip,
     sha256(var.ugw_snmp_auth_password),
     sha256(var.ugw_snmp_priv_password),
   ]
@@ -159,7 +159,7 @@ resource "terraform_data" "ugw_bootstrap" {
       UGW_MGMT_MAC       = var.vms["ugw"].networks["mgmt"].mac_address
       UGW_DMZ_MAC        = var.vms["ugw"].networks["dmz"].mac_address
       ADMIN_IPS          = jsonencode(var.admin_ips)
-      SIEM_IP            = var.siem_ip
+      MONITORING_IP      = var.monitoring_ip
       DOMAIN             = var.domain
       SNMP_AUTH_PASSWORD = var.ugw_snmp_auth_password
       SNMP_PRIV_PASSWORD = var.ugw_snmp_priv_password

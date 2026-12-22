@@ -115,7 +115,7 @@ write_files:
             Severity="warn"
             Facility="local6")
 
-      *.* @${siem_ip}:514
+      *.* @${monitoring_ip}:514
 
 runcmd:
   - |

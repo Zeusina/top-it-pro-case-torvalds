@@ -6,7 +6,7 @@ vms = {
     networks   = { dmz = { fixed_ip = "10.10.20.11" } }
     user_data_template = {
       path = "../cloud-init/app1.yaml.tftpl"
-      vars = { hostname = "app1", siem_ip = "10.10.30.12" }
+      vars = { hostname = "app1", monitoring_ip = "10.10.30.12" }
     }
   }
   app2 = {
@@ -16,7 +16,7 @@ vms = {
     networks   = { dmz = { fixed_ip = "10.10.20.12" } }
     user_data_template = {
       path = "../cloud-init/app2.yaml.tftpl"
-      vars = { hostname = "app2", siem_ip = "10.10.30.12" }
+      vars = { hostname = "app2", monitoring_ip = "10.10.30.12" }
     }
   }
   bastion = {
@@ -36,9 +36,9 @@ vms = {
     flavor     = "PRC20.2-2048"
     networks   = { mgmt = { fixed_ip = "10.10.30.12" } }
     user_data_template = {
-      path = "../cloud-init/siem.yaml.tftpl"
+      path = "../cloud-init/monitoring.yaml.tftpl"
       vars = {
-        hostname = "siem"
+        hostname = "monitoring"
         app1_ip  = "10.10.20.11"
         app2_ip  = "10.10.20.12"
       }

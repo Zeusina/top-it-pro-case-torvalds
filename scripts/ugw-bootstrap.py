@@ -34,10 +34,10 @@ RULES_PATH = Path(__file__).with_name("ugw-rules.json")
 RULE_REFS = {
     "mgmt", "dmz", "wan", "ssh", "http", "https", "dns", "dns_tcp", "whoami",
     "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "bastion_addr", "app1_addr", "app2_addr",
-    "public_addr", "siem_addr", "admin_addresses", "bastion", "app2", "ssh_port",
+    "public_addr", "monitoring_addr", "admin_addresses", "bastion", "app2", "ssh_port",
     "redirect_backend", "backend", "certificate", "ssl_profile", "public_path", "app1_path",
     "grafana", "root_redirect_path", "whoami_backend", "grafana_backend", "whoami_path", "grafana_path", "dash_path",
-    "app2_path", "siem_grafana_path",
+    "app2_path", "monitoring_grafana_path",
 }
 
 
@@ -82,16 +82,16 @@ def load_rules(path=RULES_PATH):
         "ssh", "http", "https", "dns", "dns_tcp", "whoami", "ssh_external", "syslog", "redirect", "node_exporter", "nginx_exporter", "grafana"
     )})
     sample_refs.update({name: ["list_id", 1] for name in (
-        "bastion_addr", "app1_addr", "app2_addr", "public_addr", "siem_addr"
+        "bastion_addr", "app1_addr", "app2_addr", "public_addr", "monitoring_addr"
     )})
     sample_refs.update(admin_addresses=[], bastion="192.0.2.1", app2="192.0.2.2",
                        public_path="192.0.2.3/", app1_path="192.0.2.2/", whoami_path="example.com/whoami",
                        grafana_path="example.com/grafana", dash_path="example.com/dash",
-                       app2_path="192.0.2.2/", siem_grafana_path="192.0.2.1/grafana",
+                       app2_path="192.0.2.2/", monitoring_grafana_path="192.0.2.1/grafana",
                        root_redirect_path="example.com/__ugw_https_root/")
     reverse_only = {"backend", "redirect_backend", "root_redirect_path", "whoami_backend", "grafana_backend", "certificate",
                     "ssl_profile", "public_path", "app1_path", "whoami_path", "grafana_path", "dash_path",
-                    "app2_path", "siem_grafana_path"}
+                    "app2_path", "monitoring_grafana_path"}
     phase_refs = {"firewall": RULE_REFS - reverse_only, "nat": RULE_REFS - reverse_only, "reverse": RULE_REFS}
     def references(value):
         if isinstance(value, str) and value.startswith("$"):
@@ -357,7 +357,7 @@ def set_zone_services(api, zone_name, desired):
     if any(enabled.get(key) != value for key, value in desired.items()):
         raise RuntimeError(f"Service configuration failed for zone {zone_name}")
 
-def configure_monitoring(api, siem, auth_password, priv_password):
+def configure_monitoring(api, monitoring, auth_password, priv_password):
     profile = {"name": "iac-monitoring-snmpv3", "username": "monitoring",
                "auth_type": "auth_private", "auth_alg": "sha", "private_alg": "aes"}
     profiles = [p for p in api.pages("v1.snmp.security.profiles.list") if p["name"] == profile["name"]]
@@ -386,7 +386,7 @@ def configure_monitoring(api, siem, auth_password, priv_password):
         raise RuntimeError("Duplicate syslog export")
     export = {"name": "iac-monitoring-syslog", "description": "Managed by bootstrap", "enabled": True,
               "logs": [{"type": kind, "format": "json"} for kind in ("events", "traffic", "webaccess")],
-              "transport": {"type": "syslog", "target": siem, "port": 514, "transport": "udp",
+              "transport": {"type": "syslog", "target": monitoring, "port": 514, "transport": "udp",
                             "protocol": "rfc5424", "severity": 6, "facility": 16}}
     if exports:
         api.call("v1.statistics.logexport.rule.update", exports[0]["id"], export)
@@ -396,8 +396,8 @@ def configure_monitoring(api, siem, auth_password, priv_password):
     if len(zones) != 1:
         raise RuntimeError("Missing or duplicate Management zone")
     zone = zones[0]
-    siem_address = api.address(siem, "SIEM")
-    services = [dict(s, enabled=True, allowed_ips=[siem_address]) if s["service_id"] == 2 else s
+    monitoring_address = ["ip", monitoring]
+    services = [dict(s, enabled=True, allowed_ips=[monitoring_address]) if s["service_id"] == 2 else s
                 for s in zone["services_access"]]
     if not any(s["service_id"] == 2 for s in services):
         raise RuntimeError("SNMP service is missing")
@@ -405,7 +405,7 @@ def configure_monitoring(api, siem, auth_password, priv_password):
         api.call("v1.netmanager.zone.update", zone["id"], {"services_access": services})
     actual = next(z for z in api.call("v1.netmanager.zones.list") if z["id"] == zone["id"])
     snmp = next(s for s in actual["services_access"] if s["service_id"] == 2)
-    if not snmp["enabled"] or snmp["allowed_ips"] != [siem_address]:
+    if not snmp["enabled"] or snmp["allowed_ips"] != [monitoring_address]:
         raise RuntimeError("SNMP access restriction was not applied")
 
 
@@ -495,7 +495,7 @@ def ensure_exporter_before_deny(api, rule):
 def configure(api, config):
     public_ip = ipaddress.IPv4Address(os.getenv("UGW_PUBLIC_IP", api.host))
     admin_ips = parse_admin_ips(os.getenv("ADMIN_IPS", '["0.0.0.0/0"]'))
-    siem = str(ipaddress.IPv4Address(os.getenv("SIEM_IP", "10.10.30.12")))
+    monitoring = str(ipaddress.IPv4Address(os.getenv("MONITORING_IP", "10.10.30.12")))
     interfaces = api.pages("v1.netmanager.interfaces.list")
     mgmt, dmz, wan = interfaces_by_mac(
         interfaces,
@@ -530,7 +530,7 @@ def configure(api, config):
         if actual[interface["id"]]["zone_id"] != by_name[zone]["id"]:
             raise RuntimeError(f"Zone assignment failed: {interface['name']}")
 
-    configure_monitoring(api, siem, os.environ["SNMP_AUTH_PASSWORD"], os.environ["SNMP_PRIV_PASSWORD"])
+    configure_monitoring(api, monitoring, os.environ["SNMP_AUTH_PASSWORD"], os.environ["SNMP_PRIV_PASSWORD"])
 
     app1 = str(ipaddress.IPv4Address(os.getenv("APP1_IP", "10.10.20.11")))
     app2 = str(ipaddress.IPv4Address(os.getenv("APP2_IP", "10.10.20.12")))
@@ -557,7 +557,7 @@ def configure(api, config):
     api.address("10.10.20.0/24", "DMZ_NET")
     api.address("10.10.30.0/24", "MGMT_NET")
     admin_addresses = [] if "0.0.0.0/0" in admin_ips else [api.named_addresses("ADMIN_IPS", admin_ips)]
-    siem_addr = api.address(siem, "SIEM")
+    monitoring_addr = api.address(monitoring, "SIEM")
     def service(protocol, port):
         ident = api.ensure("service", {
             "name": f"iac-{protocol}-{port}", "description": "IaC service",
@@ -584,7 +584,7 @@ def configure(api, config):
                 whoami=whoami, ssh_external=ssh_external, syslog=syslog, redirect=redirect,
                 node_exporter=node_exporter, nginx_exporter=nginx_exporter, grafana=grafana,
                 bastion_addr=bastion_addr, app1_addr=a1, app2_addr=a2, public_addr=public_addr,
-                siem_addr=siem_addr, admin_addresses=admin_addresses, bastion=bastion, app2=app2,
+                monitoring_addr=monitoring_addr, admin_addresses=admin_addresses, bastion=bastion, app2=app2,
                 ssh_port=ssh_port)
     for index, spec in enumerate(config["firewall"]):
         rule = fw(**resolve_rule(spec, refs))
@@ -600,7 +600,7 @@ def configure(api, config):
     backend = api.ensure("backend", dict(name="iac-linuxdash-backend", description="Managed by bootstrap", address=app1, port=80))
     redirect_backend = api.ensure("backend", dict(name="iac-linuxdash-redirect", description="Managed by bootstrap", address=app1, port=8082))
     whoami_backend = api.ensure("backend", dict(name="iac-whoami-backend", description="Managed by bootstrap", address=app2, port=8081))
-    grafana_backend = api.ensure("backend", dict(name="iac-grafana-backend", description="Managed by bootstrap", address=siem, port=3000))
+    grafana_backend = api.ensure("backend", dict(name="iac-grafana-backend", description="Managed by bootstrap", address=monitoring, port=3000))
     domain = os.getenv("DOMAIN", "")
     cert_dir = Path(__file__).resolve().parent.parent / "certs"
     certificate = ensure_domain_certificate(api, domain, cert_dir / "fullchain.pem", cert_dir / "privkey.pem") if domain else None
@@ -614,7 +614,7 @@ def configure(api, config):
                 grafana_backend=grafana_backend, certificate=certificate, ssl_profile=ssl_profile,
                 public_path=hostname + "/", app1_path=app1 + "/dash", app2_path=app2,
                 whoami_path=hostname + "/whoami", grafana_path=hostname + "/grafana",
-                dash_path=hostname + "/dash", siem_grafana_path=siem + "/grafana",
+                dash_path=hostname + "/dash", monitoring_grafana_path=monitoring + "/grafana",
                 root_redirect_path=hostname + "/__ugw_https_root/")
     for spec in config["reverse"]:
         next_rule = api.find("reverse", "iac-linuxdash-https") if spec["name"] in ("iac-whoami-https", "iac-grafana-https") else None

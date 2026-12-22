@@ -96,14 +96,14 @@ variable "admin_ips" {
   }
 }
 
-variable "siem_ip" {
-  description = "SIEM address in the management network."
+variable "monitoring_ip" {
+  description = "monitoring address in the management network."
   type        = string
   default     = "10.10.30.12"
 
   validation {
-    condition     = can(cidrnetmask("${var.siem_ip}/32"))
-    error_message = "siem_ip must be a valid IPv4 address."
+    condition     = can(cidrnetmask("${var.monitoring_ip}/32"))
+    error_message = "monitoring_ip must be a valid IPv4 address."
   }
 }
 
