@@ -174,7 +174,7 @@ class API:
         self.host = os.environ["UGW_HOST"]
         self.password = os.environ["UGW_PASSWORD"]
         self.user = os.getenv("UGW_USERNAME", "Admin")
-        self.timeout = float(os.getenv("UGW_RPC_TIMEOUT", "30"))
+        self.timeout = float(os.getenv("UGW_RPC_TIMEOUT", "60"))
         self.boot_timeout = float(os.getenv("UGW_BOOT_TIMEOUT", "1200"))
         self.interval = float(os.getenv("UGW_RETRY_INTERVAL", "10"))
         if min(self.timeout, self.boot_timeout, self.interval) <= 0:
@@ -184,11 +184,21 @@ class API:
         self.token = None
 
     def call(self, method, *args):
-        try:
-            return getattr(self.server, method)(self.token, *args)
-        except xmlrpc.client.Fault as exc:
-            log.error("UserGate API method %s failed (fault %s)", method, exc.faultCode)
-            raise
+        read_only = method.endswith(".list") or method in {
+            "v1.snmp.rule.events", "v2.settings.get.params", "v2.core.session.ping",
+        }
+        for attempt in range(3 if read_only else 1):
+            try:
+                return getattr(self.server, method)(self.token, *args)
+            except (TimeoutError, ConnectionError) as exc:
+                log.warning("UserGate API method %s failed: %s", method, type(exc).__name__)
+                if not read_only or attempt == 2:
+                    raise
+                self.transport.close()
+                time.sleep(self.interval)
+            except xmlrpc.client.Fault as exc:
+                log.error("UserGate API method %s failed (fault %s)", method, exc.faultCode)
+                raise
 
     def close(self):
         if self.token:
@@ -203,7 +213,7 @@ class API:
     def connect(self):
         deadline = time.monotonic() + self.boot_timeout
         while time.monotonic() < deadline:
-            self.transport = Transport(min(self.timeout, max(0.1, deadline - time.monotonic())))
+            self.transport = Transport(min(30, self.timeout, max(0.1, deadline - time.monotonic())))
             self.server = xmlrpc.client.ServerProxy(
                 f"https://{self.host}:{int(os.getenv('UGW_API_PORT', '4443'))}/rpc",
                 transport=self.transport,
