@@ -47,6 +47,59 @@ except xmlrpc.client.Fault as exc:
 else:
     raise AssertionError("API errors must propagate")
 
+
+class TimeoutServer:
+    def __init__(self):
+        self.calls = 0
+
+    def __getattr__(self, method):
+        def request(*args):
+            self.calls += 1
+            if self.calls < 3 or method.endswith(".add"):
+                raise TimeoutError("read timed out")
+            return "ok"
+        return request
+
+
+class FakeTransport:
+    def close(self):
+        pass
+
+
+fake_api.server = TimeoutServer()
+fake_api.transport = FakeTransport()
+fake_api.interval = 0
+assert fake_api.call("v1.firewall.rules.list") == "ok"
+assert fake_api.server.calls == 3
+fake_api.server = TimeoutServer()
+assert fake_api.call("v2.settings.get.params", []) == "ok"
+assert fake_api.server.calls == 3
+
+
+class DisconnectedServer:
+    def __init__(self):
+        self.calls = 0
+
+    def __getattr__(self, method):
+        def request(*args):
+            self.calls += 1
+            if self.calls == 1:
+                raise ConnectionResetError("connection reset")
+            return "ok"
+        return request
+
+
+fake_api.server = DisconnectedServer()
+assert fake_api.call("v1.firewall.rules.list") == "ok"
+assert fake_api.server.calls == 2
+fake_api.server = TimeoutServer()
+try:
+    fake_api.call("v1.firewall.rule.add", {})
+except TimeoutError:
+    assert fake_api.server.calls == 1
+else:
+    raise AssertionError("Mutations must not be retried after a timeout")
+
 rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
@@ -59,6 +112,8 @@ assert all(mapping["src_port"] not in (8080, 8081, 8082) for rule in rules["nat"
 assert rules["reverse"][-1]["servers"] == [["profile", "$redirect_backend"]]
 assert rules["reverse"][-1]["rewrite_paths"] == [{"from": "$public_path", "to": "$root_redirect_path"}]
 assert bootstrap.resolve_rule({"src": ["$wan"], "ports": [80]}, {"wan": 3}) == {"src": [3], "ports": [80]}
+
+
 with tempfile.TemporaryDirectory() as directory:
     config = Path(directory) / "rules.json"
     rules["firewall"][0]["src"] = ["$unknown"]
