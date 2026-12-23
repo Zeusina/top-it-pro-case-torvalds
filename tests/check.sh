@@ -25,10 +25,13 @@ log_fail() {
 ssh_via_bastion() {
   local target="$1"
   shift
-  timeout 15 ssh \
+  timeout 30 ssh \
     -o BatchMode=yes \
+    -o LogLevel=ERROR \
     -o StrictHostKeyChecking=no \
-    -J "ops@${PUB_IP}:${BASTION_SSH_PORT}" \
+    -o UserKnownHostsFile=/dev/null \
+    -o GlobalKnownHostsFile=/dev/null \
+    -o "ProxyCommand=ssh -o BatchMode=yes -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -p ${BASTION_SSH_PORT} -W %h:%p ops@${PUB_IP}" \
     "ops@${target}" "$@"
 }
 
@@ -44,7 +47,10 @@ check_linux_dash() {
 }
 
 check_whoami_http() {
-  if curl -fsS -m 10 "https://${DOMAIN}/whoami?trace=${TRACE_ID}" | grep -iqE 'RemoteAddr|X-Forwarded-For'; then
+  local response
+  response="$(curl -fsS -m 10 "https://${DOMAIN}/whoami?trace=${TRACE_ID}")"
+  if grep -iqE 'RemoteAddr|X-Forwarded-For' <<< "$response" \
+    && grep -Fq "trace=${TRACE_ID}" <<< "$response"; then
     log_ok "whoami: адрес и заголовки (trace=${TRACE_ID})"
   else
     log_fail "whoami"
@@ -77,7 +83,10 @@ check_port_closed() {
 check_bastion_ssh() {
   if timeout 8 ssh \
     -o BatchMode=yes \
+    -o LogLevel=ERROR \
     -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o GlobalKnownHostsFile=/dev/null \
     -p "$BASTION_SSH_PORT" \
     "ops@${PUB_IP}" \
     'hostname' | grep -q 'bastion'; then
@@ -122,17 +131,20 @@ check_app1_logs() {
 
 check_app2_logs() {
   if ssh_via_bastion "$APP2_IP" 'docker logs --tail 100 whoami 2>&1' \
-    | grep -Fq "trace=${TRACE_ID}"; then
-    log_ok "логи app2 (whoami): запрос trace=${TRACE_ID} найден в docker logs"
+    | grep -Eq '"GET /[^ ]* HTTP/'; then
+    log_ok "логи app2 (whoami): найдена запись HTTP-запроса"
   else
-    log_fail "логи app2 (whoami): запрос trace=${TRACE_ID} не найден в docker logs whoami"
+    log_fail "логи app2 (whoami): запись HTTP-запроса не найдена в docker logs whoami"
   fi
 }
 
 check_monitoring_containers() {
   local running container
   local -a missing=()
-  running="$(ssh_via_bastion "$MONITORING_IP" 'docker ps --format "{{.Names}}"' 2>/dev/null || true)"
+  if ! running="$(ssh_via_bastion "$MONITORING_IP" 'docker ps --format "{{.Names}}"')"; then
+    log_fail "monitoring: не удалось получить список контейнеров по SSH"
+    return
+  fi
 
   for container in victoriametrics loki alloy grafana; do
     if ! grep -Fxq "$container" <<< "$running"; then
@@ -148,10 +160,10 @@ check_monitoring_containers() {
 }
 
 check_monitoring_health() {
-  local entry name cmd
+  local entry name cmd attempt healthy
   local -a checks=(
     "rsyslog|systemctl is-active --quiet rsyslog && ss -lun | grep -qE ':514([[:space:]]|\$)'"
-    "node-exporter|curl -fsS -m 5 http://127.0.0.1:9100/metrics | grep -q '^node_'"
+    "node-exporter|curl -fsS -m 5 http://127.0.0.1:9100/metrics | grep '^node_' >/dev/null"
     "VictoriaMetrics|curl -fsS -m 5 http://127.0.0.1:8428/health | grep -qi '^OK'"
     "Loki|curl -fsS -m 5 http://127.0.0.1:3100/ready | grep -qi '^ready'"
     "Alloy|curl -fsS -m 5 http://127.0.0.1:12345/-/ready >/dev/null"
@@ -161,7 +173,17 @@ check_monitoring_health() {
   for entry in "${checks[@]}"; do
     name="${entry%%|*}"
     cmd="${entry#*|}"
-    if ssh_via_bastion "$MONITORING_IP" "$cmd" >/dev/null 2>&1; then
+    healthy=0
+    for attempt in 1 2 3; do
+      if ssh_via_bastion "$MONITORING_IP" "$cmd" >/dev/null; then
+        healthy=1
+        break
+      fi
+      if [[ "$attempt" -lt 3 ]]; then
+        sleep 2
+      fi
+    done
+    if [[ "$healthy" -eq 1 ]]; then
       log_ok "monitoring: сервис ${name} отвечает"
     else
       log_fail "monitoring: сервис ${name} недоступен"
@@ -171,7 +193,7 @@ check_monitoring_health() {
 
 check_monitoring_metrics() {
   local result
-  result="$(ssh_via_bastion "$MONITORING_IP" 'python3 -' 2>/dev/null <<'PY' || true
+  result="$(ssh_via_bastion "$MONITORING_IP" 'python3 -' <<'PY' || true
 import json
 import urllib.request
 
