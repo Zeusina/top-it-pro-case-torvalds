@@ -251,7 +251,7 @@ sequenceDiagram
 - `check_whoami_http` — запрос `https://<DOMAIN>/whoami?trace=<TRACE_ID>` возвращает `RemoteAddr` или `X-Forwarded-For`;
 - `check_redirects` — `http://<DOMAIN>/` и `https://<DOMAIN>/` редиректят на `https://<DOMAIN>/whoami`;
 - `check_port_closed 8081` — прямой доступ к порту `8081` снаружи закрыт;
-- `check_whoami_container` — через бастион (`ProxyJump`) проверяется, что в `docker ps` есть контейнер `whoami`;
+- `check_whoami_container` — через бастион (`ProxyCommand`) проверяется, что в `docker ps` есть контейнер `whoami`;
 - `check_app2_logs` — в последних 100 строках `docker logs whoami` находится метка `trace=<TRACE_ID>` из тестового HTTP-запроса;
 - `check_monitoring_metrics` — при `CHECK_MONITORING=1` проверяется, что в VictoriaMetrics есть активная цель `node_exporter(app2)` со значением `up == 1`.
 
