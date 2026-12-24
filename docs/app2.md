@@ -38,6 +38,66 @@ flowchart LR
     App2 -->|UDP 514 syslog| Mon
     App2 -->|TCP 80/443, DNS 53 via SNAT| Internet((Интернет))
 ```
+### 3.2. Публичный запрос к `whoami`
+
+Сервис доступен всем: правило `iac-whoami-https` не ограничивает адреса источника.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Клиент
+    participant RP as ugw: reverse proxy
+    participant FW as ugw: межсетевой экран
+    participant A2 as app2: whoami, порт 8081
+    participant M as monitoring
+
+    C->>RP: GET https://DOMAIN/whoami, TCP 443
+    Note over RP: Завершение TLS сертификатом домена.<br/>Правило iac-whoami-https, без ограничения по адресу.<br/>Путь /whoami переписывается на корень backend
+    RP->>FW: HTTP к 10.10.20.12:8081, из WAN в DMZ
+    Note over FW: Правило iac-inbound-whoami разрешает TCP 8081 до app2.<br/>Событие пишется в журнал
+    FW->>A2: GET /
+    Note over A2: Запрос пишется в docker logs, контейнер запущен с --verbose
+    A2-->>FW: 200 OK, Hostname, IP, RemoteAddr и заголовки запроса
+    FW-->>RP: ответ
+    RP-->>C: 200 OK по HTTPS
+    RP--)M: журнал webaccess, syslog UDP 514
+```
+### 3.3. Редиректы: HTTP на HTTPS и корень домена на `/whoami`
+
+Редиректы выполняет `nginx` на `app1`, порт 8082. Для клиента результат одинаковый: он оказывается на `https://DOMAIN/whoami`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Клиент
+    participant RP as ugw: reverse proxy
+    participant FW as ugw: межсетевой экран
+    participant NG as app1: nginx, порт 8082
+
+    rect rgba(128, 128, 128, 0.15)
+    Note over C,NG: Вариант 1. Обращение по HTTP
+    C->>RP: GET http://DOMAIN/ или любой путь, TCP 80
+    Note over RP: Правило iac-linuxdash, порт 80, backend app1:8082
+    RP->>FW: HTTP к 10.10.20.11:8082
+    Note over FW: Правило iac-inbound-redirect
+    FW->>NG: GET /
+    NG-->>C: 301 на https://DOMAIN/whoami, для других путей на https://DOMAIN/путь
+    end
+
+    rect rgba(128, 128, 128, 0.15)
+    Note over C,NG: Вариант 2. Корень домена по HTTPS
+    C->>RP: GET https://DOMAIN/, TCP 443
+    Note over RP: Правило iac-root-https.<br/>Корень переписывается на служебный путь /__ugw_https_root/
+    RP->>FW: HTTP к 10.10.20.11:8082
+    FW->>NG: GET /__ugw_https_root/
+    NG-->>C: 301 на https://DOMAIN/whoami
+    end
+
+    C->>RP: GET https://DOMAIN/whoami
+    Note over C,RP: Дальше запрос идёт по сценарию 3.1
+```
+
+В ответе поля `RemoteAddr` и `X-Forwarded-For` показывают, что запрос пришёл через `ugw`, а не напрямую на сервер. Это проверяет `check_whoami_http` в `tests/check.sh`.
 
 ### Доступ снаружи (публикация через `ugw`)
 
@@ -99,6 +159,85 @@ docker run -d --name whoami --restart always -p 8081:80 traefik/whoami:v1.11.0 -
 - **Системные логи ОС:** пишутся в `journald` (лимит 200 МБ / 7 дней) и одновременно пересылаются через `rsyslog` по `UDP 514` на `monitoring` (`10.10.30.12`), где сохраняются в `/var/log/remote/10.10.20.12.log`, а потом забираются Alloy в Loki (`job="syslog"`).
 - **Метрики хоста:** `prometheus-node-exporter` отдаёт метрики на `TCP 9100`, их раз в 15 секунд забирает `VictoriaMetrics` с метками `job="node_exporter"`, `host="app2"`. Графики выводятся в Grafana на дашбордах `Lab Overview` и `Node Exporter Full`.
 
+### 5.2. Запрос администратора к Grafana (`monitoring`)
+
+Правило `iac-grafana-https` также ограничено списком `admin_ips`. Вход в саму Grafana защищён логином и паролем.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Администратор
+    participant RP as ugw: reverse proxy
+    participant FW as ugw: межсетевой экран
+    participant G as monitoring: Grafana, порт 3000
+    participant VM as VictoriaMetrics
+    participant L as Loki
+
+    A->>RP: GET https://DOMAIN/grafana/, TCP 443
+    alt адрес источника не входит в admin_ips
+        RP-->>A: отказ, правило iac-grafana-https не применяется
+    else адрес входит в admin_ips
+        Note over RP: Завершение TLS.<br/>Путь /grafana переписывается на monitoring/grafana
+        RP->>FW: HTTP к 10.10.30.12:3000, из WAN в MGMT
+        Note over FW: Правило iac-inbound-grafana: источник из admin_ips,<br/>цель monitoring, порт 3000
+        FW->>G: GET /grafana/
+        G-->>A: страница входа, пользователь admin
+        A->>G: открытие дашборда Lab Overview или Node Exporter Full
+        par метрики
+            G->>VM: PromQL, http://victoriametrics:8428
+            VM-->>G: временные ряды
+        and логи
+            G->>L: LogQL, http://loki:3100
+            L-->>G: строки журналов
+        end
+        G-->>FW: HTML и данные дашборда
+        FW-->>RP: ответ
+        RP-->>A: 200 OK по HTTPS
+    end
+```
+
+### 5.3. Сбор метрик и логов (`monitoring`)
+
+Это служебный поток без пользовательского запроса: данные собираются постоянно и затем читаются через Grafana
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A1 as app1
+    participant A2 as app2
+    participant U as ugw
+    participant FW as ugw: межсетевой экран
+    participant R as monitoring: rsyslog
+    participant AL as Alloy
+    participant L as Loki
+    participant VM as VictoriaMetrics
+    participant SE as snmp-exporter
+
+    par логи приложений
+        A1->>FW: syslog UDP 514, системные логи и логи nginx
+        A2->>FW: syslog UDP 514, системные логи
+        Note over FW: Правило iac-dmz-syslog пропускает DMZ в MGMT только на monitoring
+        FW->>R: сообщения
+    and логи шлюза
+        U->>R: экспорт журналов events, traffic, webaccess, UDP 514
+    end
+    R->>R: запись в /var/log/remote/IP-адрес.log
+    AL->>R: чтение файлов /var/log/remote/*.log
+    AL->>L: отправка строк, job="syslog"
+
+    loop каждые 15 секунд
+        VM->>FW: scrape app1:9100, app1:9113, app2:9100
+        Note over FW: Правила iac-siem-node-exporter и iac-siem-nginx-exporter:<br/>источник только monitoring
+        FW->>A1: запрос метрик
+        FW->>A2: запрос метрик
+        A1-->>VM: метрики node и nginx
+        A2-->>VM: метрики node
+        VM->>SE: scrape /snmp
+        SE->>U: SNMPv3, authPriv
+        U-->>SE: показатели UGW
+        SE-->>VM: метрики usergate
+    end
+```
 ## 6. Как проверяется работа `app2`
 
 ### Автотест Terraform (`terraform/tests/test_environment.tftest.hcl`)
