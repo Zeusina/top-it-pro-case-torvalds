@@ -38,6 +38,32 @@ flowchart LR
     App2 -->|UDP 514 syslog| Mon
     App2 -->|TCP 80/443, DNS 53 via SNAT| Internet((Интернет))
 ```
+### 3.2. Публичный запрос к `whoami`
+
+Сервис доступен всем: правило `iac-whoami-https` не ограничивает адреса источника.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Клиент
+    participant RP as ugw: reverse proxy
+    participant FW as ugw: межсетевой экран
+    participant A2 as app2: whoami, порт 8081
+    participant M as monitoring
+
+    C->>RP: GET https://DOMAIN/whoami, TCP 443
+    Note over RP: Завершение TLS сертификатом домена.<br/>Правило iac-whoami-https, без ограничения по адресу.<br/>Путь /whoami переписывается на корень backend
+    RP->>FW: HTTP к 10.10.20.12:8081, из WAN в DMZ
+    Note over FW: Правило iac-inbound-whoami разрешает TCP 8081 до app2.<br/>Событие пишется в журнал
+    FW->>A2: GET /
+    Note over A2: Запрос пишется в docker logs, контейнер запущен с --verbose
+    A2-->>FW: 200 OK, Hostname, IP, RemoteAddr и заголовки запроса
+    FW-->>RP: ответ
+    RP-->>C: 200 OK по HTTPS
+    RP--)M: журнал webaccess, syslog UDP 514
+```
+
+В ответе поля `RemoteAddr` и `X-Forwarded-For` показывают, что запрос пришёл через `ugw`, а не напрямую на сервер. Это проверяет `check_whoami_http` в `tests/check.sh`.
 
 ### Доступ снаружи (публикация через `ugw`)
 

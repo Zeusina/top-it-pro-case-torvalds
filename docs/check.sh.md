@@ -63,3 +63,100 @@ UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD=
 ```
 
 Непройденные проверки выводятся с префиксом `[FAIL]`, а скрипт завершается с кодом `1`.
+###  Диаграммы компонентов
+
+Все соединения между сетями `wan`, `dmz` и `mgmt` проходят через `ugw`: межсетевой экран пропускает только то, что разрешено правилами из `scripts/ugw-rules.json`, а последнее правило `iac-deny-all` запрещает всё остальное.
+
+```mermaid
+flowchart LR
+    Client(["Клиент<br/>браузер"])
+    Admin(["Администратор<br/>адрес из admin_ips"])
+
+    subgraph UGW["«component» ugw: UserGate NGFW"]
+        direction TB
+        RP["Reverse proxy<br/>TLS-сертификат домена, backend-профили"]
+        FW["Межсетевой экран<br/>зоны Untrusted, DMZ, Management"]
+        NAT["NAT<br/>DNAT :2222 на bastion, SNAT наружу"]
+        LOGX["Экспорт журналов<br/>syslog UDP 514"]
+        SNMPA["SNMPv3-агент"]
+    end
+
+    subgraph BASTION["«component» bastion, mgmt"]
+        SSHB["sshd<br/>только ключи, PermitOpen на app1, app2, monitoring"]
+    end
+
+    subgraph APP1["«component» app1, dmz"]
+        direction TB
+        NGX["nginx<br/>:80 /dash/ с Basic Auth, :8082 редиректы"]
+        DASH["Linux-dash<br/>127.0.0.1:8080"]
+        NEXP1["node-exporter :9100"]
+        NGXEXP["nginx-exporter :9113"]
+        RSL1["rsyslog<br/>пересылка логов"]
+    end
+
+    subgraph APP2["«component» app2, dmz"]
+        direction TB
+        WHO["Контейнер traefik/whoami<br/>:8081"]
+        NEXP2["node-exporter :9100"]
+        RSL2["rsyslog<br/>пересылка логов"]
+    end
+
+    subgraph MON["«component» monitoring, mgmt"]
+        direction TB
+        RSLM["rsyslog<br/>приём UDP 514 в /var/log/remote"]
+        ALLOY["Grafana Alloy"]
+        LOKI["Loki<br/>логи, 7 дней"]
+        VM["VictoriaMetrics<br/>метрики, 14 дней"]
+        SNMPE["snmp-exporter :9116"]
+        GRAF["Grafana :3000<br/>путь /grafana"]
+        NEXPM["node-exporter :9100"]
+    end
+
+    Client -->|"HTTPS 443 /whoami, HTTP 80"| RP
+    Admin -->|"HTTPS 443 /dash/, /grafana/"| RP
+    Admin -->|"SSH :2222"| NAT
+
+    RP --> FW
+    NAT --> FW
+    FW -->|"HTTP :80 /dash/ и :8082"| NGX
+    FW -->|"HTTP :8081"| WHO
+    FW -->|"HTTP :3000"| GRAF
+    FW -->|"SSH :22"| SSHB
+
+    NGX -->|"proxy_pass"| DASH
+    NGXEXP -.->|"stub_status 127.0.0.1:8083"| NGX
+
+    SSHB -->|"SSH :22"| APP1
+    SSHB -->|"SSH :22"| APP2
+
+    RSL1 -->|"UDP 514"| RSLM
+    RSL2 -->|"UDP 514"| RSLM
+    LOGX -->|"UDP 514"| RSLM
+    RSLM -.->|"файлы /var/log/remote"| ALLOY
+    ALLOY -->|"push"| LOKI
+
+    VM -->|"scrape :9100"| NEXP1
+    VM -->|"scrape :9113"| NGXEXP
+    VM -->|"scrape :9100"| NEXP2
+    VM -->|"scrape :9100"| NEXPM
+    VM -->|"scrape /snmp"| SNMPE
+    SNMPE -->|"SNMPv3"| SNMPA
+
+    GRAF -->|"PromQL"| VM
+    GRAF -->|"LogQL"| LOKI
+```
+
+Что связывает компоненты:
+
+| Связь | Протокол | Кем разрешена |
+|---|---|---|
+| клиент → `ugw` → `app2` | HTTPS 443, затем HTTP 8081 | reverse proxy `iac-whoami-https`, firewall `iac-inbound-whoami` |
+| администратор → `ugw` → `app1` | HTTPS 443, затем HTTP 80 | `iac-linuxdash-https`, `iac-inbound-linuxdash` (только `admin_ips`) |
+| администратор → `ugw` → `monitoring` | HTTPS 443, затем HTTP 3000 | `iac-grafana-https`, `iac-inbound-grafana` (только `admin_ips`) |
+| любой клиент → `app1` (редиректы) | HTTP 80 и HTTPS 443, затем HTTP 8082 | `iac-linuxdash`, `iac-root-https`, `iac-inbound-redirect` |
+| администратор → `bastion` | SSH 2222 → 22 | DNAT `iac-dnat-bastion`, firewall `iac-inbound-ssh` |
+| `bastion` → `app1`, `app2` | SSH 22 | `iac-bastion-ssh` |
+| `dmz` → `monitoring` | UDP 514 | `iac-dmz-syslog` |
+| `monitoring` → `app1`, `app2` | TCP 9100, 9113 | `iac-siem-node-exporter`, `iac-siem-nginx-exporter` |
+| `dmz`, `mgmt` → интернет | TCP 80, 443, UDP/TCP 53 | `iac-web-egress`, `iac-dns-egress`, SNAT `iac-snat` |
+| `dmz` → `mgmt` (всё остальное) | любой | запрещено, `iac-deny-dmz-mgmt` |
