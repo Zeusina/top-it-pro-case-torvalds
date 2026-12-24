@@ -50,16 +50,16 @@ UGW_PUBLIC_IP=203.0.113.10 DOMAIN=example.com DASH_USERNAME=admin DASH_PASSWORD=
 [ OK ] контейнер whoami запущен
 [ OK ] логи app1 (nginx): запрос trace=check-1734868800-12345 найден в lab_access.json
 [ OK ] логи app2 (whoami): найдена запись HTTP-запроса
-[ OK ] siem: контейнеры victoriametrics, loki, alloy, grafana запущены
-[ OK ] siem: сервис rsyslog отвечает
-[ OK ] siem: сервис node-exporter отвечает
-[ OK ] siem: сервис VictoriaMetrics отвечает
-[ OK ] siem: сервис Loki отвечает
-[ OK ] siem: сервис Alloy отвечает
-[ OK ] siem: сервис Grafana отвечает
-[ OK ] siem: VictoriaMetrics собирает метрики с siem, app1 (node+nginx) и app2 (node)
-[ OK ] siem (rsyslog): запрос trace=check-1734868800-12345 принят в /var/log/remote/10.10.20.11.log
-[ OK ] siem (Loki): запрос trace=check-1734868800-12345 найден в потоке {job="syslog"}
+[ OK ] monitoring: контейнеры victoriametrics, loki, alloy, grafana запущены
+[ OK ] monitoring: сервис rsyslog отвечает
+[ OK ] monitoring: сервис node-exporter отвечает
+[ OK ] monitoring: сервис VictoriaMetrics отвечает
+[ OK ] monitoring: сервис Loki отвечает
+[ OK ] monitoring: сервис Alloy отвечает
+[ OK ] monitoring: сервис Grafana отвечает
+[ OK ] monitoring: VictoriaMetrics собирает метрики с monitoring, app1 (node+nginx) и app2 (node)
+[ OK ] monitoring (rsyslog): запрос trace=check-1734868800-12345 принят в /var/log/remote/10.10.20.11.log
+[ OK ] monitoring (Loki): запрос trace=check-1734868800-12345 найден в потоке {job="syslog"}
 ```
 
 Непройденные проверки выводятся с префиксом `[FAIL]`, а скрипт завершается с кодом `1`.
