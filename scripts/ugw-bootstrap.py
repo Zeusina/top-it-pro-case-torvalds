@@ -356,6 +356,25 @@ def interface_ipv4(interface):
     return str(addresses[0])
 
 
+def ensure_wan_zone(api):
+    zones = api.call("v1.netmanager.zones.list")
+    legacy = [zone for zone in zones if zone["name"] == "Untrusted"]
+    target = [zone for zone in zones if zone["name"] == "WAN"]
+    if len(legacy) > 1 or len(target) > 1 or (legacy and target) or not (legacy or target):
+        raise RuntimeError("Expected exactly one of the Untrusted or WAN zones")
+    if target:
+        return target[0]
+    original = legacy[0]
+    api.call("v1.netmanager.zone.update", original["id"], {"name": "WAN"})
+    zones = api.call("v1.netmanager.zones.list")
+    renamed = [zone for zone in zones if zone["id"] == original["id"] and zone["name"] == "WAN"]
+    if len(renamed) != 1 or any(zone["name"] == "Untrusted" for zone in zones):
+        raise RuntimeError("WAN zone rename failed read-back")
+    if renamed[0]["services_access"] != original["services_access"]:
+        raise RuntimeError("WAN zone services changed during rename")
+    return renamed[0]
+
+
 def set_zone_services(api, zone_name, desired):
     zones = [zone for zone in api.call("v1.netmanager.zones.list") if zone["name"] == zone_name]
     if len(zones) != 1:
@@ -521,14 +540,15 @@ def configure(api, config):
         os.getenv("UGW_DMZ_MAC", "fa:16:3e:00:00:02"),
         public_ip,
     )
+    ensure_wan_zone(api)
     zones = api.call("v1.netmanager.zones.list")
     by_name = {zone["name"]: zone for zone in zones}
-    for name in ("Management", "DMZ", "Untrusted"):
+    for name in ("Management", "DMZ", "WAN"):
         if sum(zone["name"] == name for zone in zones) != 1:
             raise RuntimeError(f"Missing or duplicate zone: {name}")
 
     log.info("Identified interfaces: MGMT=%s DMZ=%s WAN=%s", mgmt["name"], dmz["name"], wan["name"])
-    # Keep the HTTPS API reachable when the WAN interface moves to Untrusted.
+    # Keep the HTTPS API reachable when the WAN interface moves to WAN.
     # The service settings are copied from the working Trusted bootstrap zone.
     trusted = by_name["Trusted"]
     source_services = {s["service_id"]: s for s in trusted["services_access"]}
@@ -537,14 +557,14 @@ def configure(api, config):
     # NGFW 7.4.3 IDs: SNMP 2, HTTP RPC 5, console 8, SSH 14, reverse proxy 18, HTTPS RPC 34.
     set_zone_services(api, "Management", {5: False, 8: True, 14: False, 34: True})
     set_zone_services(api, "DMZ", {2: False, 5: False, 8: False, 14: False, 34: False})
-    set_zone_services(api, "Untrusted", {2: False, 5: False, 8: False, 14: False, 18: True, 34: True})
-    for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "Untrusted")):
+    set_zone_services(api, "WAN", {2: False, 5: False, 8: False, 14: False, 18: True, 34: True})
+    for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "WAN")):
         if interface["zone_id"] != by_name[zone]["id"]:
             api.call("v1.netmanager.interface.update", interface["node_name"], interface["name"], {
                 "zone_id": by_name[zone]["id"],
             })
     actual = {item["id"]: item for item in api.pages("v1.netmanager.interfaces.list")}
-    for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "Untrusted")):
+    for interface, zone in ((mgmt, "Management"), (dmz, "DMZ"), (wan, "WAN")):
         if actual[interface["id"]]["zone_id"] != by_name[zone]["id"]:
             raise RuntimeError(f"Zone assignment failed: {interface['name']}")
 
@@ -556,13 +576,6 @@ def configure(api, config):
     ssh_port = int(os.getenv("BASTION_PORT", "2222"))
     if not 1 <= ssh_port <= 65535 or ssh_port in (22, 80, 443, 3000, 4040, 4443, 8001, 8080, 8081, 8082):
         raise ValueError("Invalid bastion port")
-    legacy = api.find("nat", "iac-dnat-whoami")
-    if legacy:
-        if (legacy.get("action") != "port_mapping" or legacy.get("target_ip") != app2 or
-                legacy.get("port_mappings") != [{"proto": "tcp", "src_port": 8081, "dst_port": 8081}] or
-                legacy.get("description") != "Managed by bootstrap"):
-            raise RuntimeError("The legacy whoami DNAT was modified; remove it manually")
-        api.call("v1.traffic.rule.delete", legacy["id"])
     expected = {kind: [rule["name"] for rule in rules] for kind, rules in config.items()}
     for kind, names in expected.items():
         for rule in api.rows(kind):
@@ -587,7 +600,7 @@ def configure(api, config):
     ssh, http, https, dns, dns_tcp, whoami, ssh_external, syslog, redirect, node_exporter, nginx_exporter, grafana = [service(proto, port) for proto, port in (
         ("tcp", 22), ("tcp", 80), ("tcp", 443), ("udp", 53), ("tcp", 53), ("tcp", 8081), ("tcp", ssh_port), ("udp", 514), ("tcp", 8082), ("tcp", 9100), ("tcp", 9113), ("tcp", 3000)
     )]
-    m, d, w = [by_name[name]["id"] for name in ("Management", "DMZ", "Untrusted")]
+    m, d, w = [by_name[name]["id"] for name in ("Management", "DMZ", "WAN")]
     def fw(name, src, dst, services, src_ips=(), dst_ips=(), action="accept"):
         return dict(name=name, description="Managed by bootstrap", enabled=True, action=action,
                     src_zones=src, dst_zones=dst, src_ips=list(src_ips), dst_ips=list(dst_ips),
@@ -649,7 +662,7 @@ def configure(api, config):
     if CLOSE_WAN_API:
         log.warning("Closing WAN API; subsequent bootstrap requires access to the MGMT API")
         # Last operation: this can terminate the active session before a read-back.
-        zone = next(z for z in api.call("v1.netmanager.zones.list") if z["name"] == "Untrusted")
+        zone = next(z for z in api.call("v1.netmanager.zones.list") if z["name"] == "WAN")
         services = [dict(item, enabled=False) if item["service_id"] == 34 else item for item in zone["services_access"]]
         api.call("v1.netmanager.zone.update", zone["id"], {"services_access": services})
     log.info("UGW_READY: configuration verified")

@@ -43,6 +43,10 @@ write_files:
         listen 8082;
         location = / { return 301 https://$host/whoami$is_args$args; }
         location = /__ugw_https_root/ { return 301 https://$host/whoami$is_args$args; }
+        location = /__ugw_https_root/dash { return 403; }
+        location ^~ /__ugw_https_root/dash/ { return 403; }
+        location = /__ugw_https_root/grafana { return 403; }
+        location ^~ /__ugw_https_root/grafana/ { return 403; }
         location ^~ /__ugw_https_root/ { return 404; }
         location / { return 301 https://$host$request_uri; }
       }

@@ -108,7 +108,7 @@ hostname: ${jsonencode(hostname)}
 
 Общий домен сервисов задаётся через `domain`. Если есть оба файла `certs/fullchain.pem` и `certs/privkey.pem`, bootstrap импортирует сертификат в UserGate. Если обоих нет, берётся старый самоподписанный сертификат на публичный IP; если отсутствует только один, bootstrap упадёт с ошибкой. HTTP перенаправляется на HTTPS через nginx на `app1` (порт `8082`). Последнее HTTPS-правило на том же порту `8082` редиректит только корень `/` на `/whoami`, остальные неизвестные пути отдают `404`.
 
-На внешнем домене UserGate публикует `/whoami` для всех, а `/dash/` и `/grafana/` только для `admin_ips`. Linux-dash дополнительно закрыт Basic Auth (`dash_username` и `dash_password` в `terraform/secrets.auto.tfvars`). Прямой DNAT на порт `8081` скрипт удаляет после проверки его параметров. Пароль Basic Auth передаётся в cloud-init в base64 и хранится в state и метаданных VM, поэтому ограничьте доступ к ним. На `app1` лежит только хеш пароля.
+На внешнем домене UserGate публикует `/whoami` для всех, а `/dash/` и `/grafana/` только для `admin_ips`. Запросы к этим путям вне `admin_ips` попадают в общий fallback и получают `403` от nginx на `app1`, а не от самого UserGate, так как для фильтрации по путям нужен WAF а в нашей лицензии его нет. Linux-dash дополнительно закрыт Basic Auth (`dash_username` и `dash_password` в `terraform/secrets.auto.tfvars`).
 
 Сертификат Let's Encrypt для `topit-torvalds.dynv6.net` выпущен на SIEM. Автопродления пока нет: стандартный таймер Certbot не пройдёт HTTP-01 без маршрута через UserGate. Перед истечением срока нужно заново открыть HTTP-01, продлить сертификат, положить оба PEM-файла в `certs/` и прогнать bootstrap через Terraform.
 

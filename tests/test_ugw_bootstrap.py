@@ -39,6 +39,35 @@ else:
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
 
+
+class ZoneAPI:
+    def __init__(self, names):
+        self.zones = [{"id": i + 1, "name": name, "services_access": [{"service_id": 34, "enabled": True}]}
+                      for i, name in enumerate(names)]
+        self.updates = 0
+
+    def call(self, method, *args):
+        if method == "v1.netmanager.zones.list":
+            return [dict(zone) for zone in self.zones]
+        assert method == "v1.netmanager.zone.update"
+        zone_id, changes = args
+        next(zone for zone in self.zones if zone["id"] == zone_id).update(changes)
+        self.updates += 1
+
+
+zones = ZoneAPI(["Trusted", "Untrusted"])
+assert bootstrap.ensure_wan_zone(zones)["id"] == 2
+assert bootstrap.ensure_wan_zone(zones)["name"] == "WAN"
+assert zones.updates == 1
+for names in (["Trusted"], ["Untrusted", "WAN"], ["Untrusted", "Untrusted"]):
+    zones = ZoneAPI(names)
+    try:
+        bootstrap.ensure_wan_zone(zones)
+    except RuntimeError:
+        assert zones.updates == 0
+    else:
+        raise AssertionError("Ambiguous WAN zone must stop bootstrap")
+
 tree = ast.parse((Path(__file__).resolve().parents[1] / "scripts" / "ugw-bootstrap.py").read_text())
 whoami_profile = next(
     node for node in ast.walk(tree)
