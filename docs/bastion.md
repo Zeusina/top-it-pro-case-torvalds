@@ -72,6 +72,6 @@ ssh -J ops@<UGW_PUBLIC_IP>:2222 ops@10.10.30.12   # monitoring
 - В [check.sh](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/tests/check.sh) есть три проверки, завязанные на бастион:
   - `check_port_closed 22` убеждается, что стандартный порт `22` снаружи недоступен;
   - `check_bastion_ssh` заходит на `ops@<UGW_PUBLIC_IP>` по порту `2222` и проверяет `hostname`;
-  - `check_app1_proxyjump` и остальные проверки внутренних машин ходят через `ProxyCommand` (`ssh -W %h:%p`) через бастион.
+  - `check_app1_proxycommand` и остальные проверки внутренних машин ходят через `ProxyCommand` (`ssh -W %h:%p`) через бастион.
 
 

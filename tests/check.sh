@@ -96,11 +96,11 @@ check_bastion_ssh() {
   fi
 }
 
-check_app1_proxyjump() {
+check_app1_proxycommand() {
   if ssh_via_bastion "$APP1_IP" 'curl -fsS -o /dev/null localhost/dash'; then
-    log_ok "app1 доступен через ProxyJump"
+    log_ok "app1 доступен через ProxyCommand"
   else
-    log_fail "ProxyJump до app1"
+    log_fail "ProxyCommand до app1"
   fi
 }
 
@@ -286,7 +286,7 @@ main() {
   check_port_closed 8081 "прямой порт whoami закрыт" "прямой порт whoami открыт снаружи"
   check_port_closed 8080 "прямой порт Linux-dash закрыт" "прямой порт Linux-dash открыт снаружи"
   check_bastion_ssh
-  check_app1_proxyjump
+  check_app1_proxycommand
   check_whoami_container
   check_app1_logs
   check_app2_logs
