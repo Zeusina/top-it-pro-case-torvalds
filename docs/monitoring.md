@@ -26,8 +26,6 @@
 | Шаблон cloud-init | `cloud-init/monitoring.yaml.tftpl` |
 | Переменные шаблона | `hostname`, `app1_ip`, `app2_ip`, `monitoring_ip`, `domain`, `ugw_ip`, `ssh_public_keys`, `grafana_admin_password_b64`, `snmp_auth_password`, `snmp_priv_password` |
 
-Машина создаётся после завершения `terraform_data.ugw_bootstrap`, когда NAT и правила на шлюзе уже настроены.
-
 ## Сетевые потоки и правила `ugw`
 
 ```mermaid

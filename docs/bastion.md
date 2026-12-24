@@ -30,7 +30,6 @@
 | `iac-web-egress` + `iac-snat` | Firewall + SNAT | `mgmt` | `wan` | `http`, `https` | Исходящий доступ в интернет |
 | `iac-dns-egress` | Firewall | `mgmt` | `wan` | `dns`, `dns_tcp` | Разрешение доменных имён |
 
-До `monitoring` (`10.10.30.12`) бастион ходит напрямую внутри подсети `mgmt`, мимо шлюза.
 
 ## Настройка через cloud-init
 

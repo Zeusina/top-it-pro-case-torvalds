@@ -67,6 +67,8 @@ terraform apply -var-file=environments/test/networks.tfvars -var-file=environmen
 
 Для каждой VM можно задать `user_data` прямо в `.tfvars` или указать шаблон со строковыми переменными. В `environments/test/compute.tfvars` уже есть примеры для `app1` и `app2`:
 
+Все машины создаются после завершения `terraform_data.ugw_bootstrap`, когда NAT и правила на шлюзе уже настроены.
+
 ```hcl
 vms = {
   app1 = {
