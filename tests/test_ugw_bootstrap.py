@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import ipaddress
 import json
@@ -30,6 +31,16 @@ else:
 
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
+
+tree = ast.parse((Path(__file__).resolve().parents[1] / "scripts" / "ugw-bootstrap.py").read_text())
+whoami_profile = next(
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict"
+    and any(kw.arg == "name" and isinstance(kw.value, ast.Constant)
+            and kw.value.value == "iac-whoami-backend" for kw in node.keywords)
+)
+assert any(kw.arg == "is_tproxy" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+           for kw in whoami_profile.keywords)
 
 class FailingServer:
     def __getattr__(self, method):
