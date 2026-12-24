@@ -6,7 +6,7 @@
 
 ## Параметры ВМ
 
-Конфигурация задана в [compute.tfvars](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/environments/test/compute.tfvars), значения по умолчанию хранятся в [variables.tf](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/modules/compute/variables.tf).
+Конфигурация задана в [compute.tfvars](../terraform/environments/test/compute.tfvars), значения по умолчанию хранятся в [variables.tf](../terraform/modules/compute/variables.tf).
 
 | Параметр | Значение |
 |---|---|
@@ -19,9 +19,8 @@
 | Шаблон cloud-init | `cloud-init/bastion.yaml.tftpl` |
 | Переменные шаблона | `hostname = "bastion"`, `ssh_public_keys` (из `keys/*.pub`), `app_ips = ["10.10.20.11", "10.10.20.12", "10.10.30.12"]` |
 
-В [main.tf](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/main.tf) для `module.compute` задан `wait_for` на завершение `terraform_data.ugw_bootstrap`. Поэтому сама ВМ поднимается уже после настройки NAT и правил межсетевого экрана на `ugw`.
-
-Правила на `ugw` описаны в [ugw-rules.json](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/scripts/ugw-rules.json):
+В [main.tf](../terraform/main.tf) для `module.compute` задан `wait_for` на завершение `terraform_data.ugw_bootstrap`. Это сделано для ускорения запуска, потому что диски и сетевые порты создаются еще во время инициализации шлюза.
+Правила на `ugw` описаны в [ugw-rules.json](../scripts/ugw-rules.json):
 
 | Правило | Тип | Откуда | Куда | Порт | Назначение |
 |---|---|---|---|---|---|
@@ -35,7 +34,7 @@
 
 ## Настройка через cloud-init
 
-Шаблон [bastion.yaml.tftpl](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/cloud-init/bastion.yaml.tftpl) минимален и настраивает только учётную запись и SSH-демон.
+Шаблон [bastion.yaml.tftpl](../cloud-init/bastion.yaml.tftpl) минимален и настраивает только учётную запись и SSH-демон.
 
 Создаётся пользователь `ops` с оболочкой `/bin/bash`, заблокированным паролем (`lock_passwd: true`) и беспарольным `sudo` (`ALL=(ALL) NOPASSWD:ALL`). Публичные ключи подставляются из локального каталога `keys/*.pub`. На уровне cloud-init отключены вход по паролю (`ssh_pwauth: false`) и вход под `root` (`disable_root: true`).
 
@@ -48,7 +47,7 @@
 
 В `runcmd` выполняются две команды: `sshd -t` проверяет синтаксис конфигурации, после чего `systemctl restart ssh` применяет настройки.
 
-Дополнительных пакетов, `rsyslog`-пересылки и `node_exporter` на бастионе нет. По крайней мере в текущем шаблоне `bastion.yaml.tftpl` они не заданы.
+Дополнительных пакетов, `rsyslog`-пересылки и `node_exporter` на бастионе нет, то есть логи с него мы не собираем
 
 ## Подключение и проверка
 
@@ -68,8 +67,8 @@ ssh -J ops@<UGW_PUBLIC_IP>:2222 ops@10.10.30.12   # monitoring
 
 ### Что проверяется автоматически
 
-- В [test_environment.tftest.hcl](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/tests/test_environment.tftest.hcl) тест `test_environment` рендерит шаблон бастиона и проверяет наличие строки `PermitOpen 10.10.20.11:22 10.10.20.12:22 10.10.30.12:22`.
-- В [check.sh](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/tests/check.sh) есть три проверки, завязанные на бастион:
+- В [test_environment.tftest.hcl](../terraform/tests/test_environment.tftest.hcl) тест `test_environment` рендерит шаблон бастиона и проверяет наличие строки `PermitOpen 10.10.20.11:22 10.10.20.12:22 10.10.30.12:22`.
+- В [check.sh](../tests/check.sh) есть три проверки, завязанные на бастион:
   - `check_port_closed 22` убеждается, что стандартный порт `22` снаружи недоступен;
   - `check_bastion_ssh` заходит на `ops@<UGW_PUBLIC_IP>` по порту `2222` и проверяет `hostname`;
   - `check_app1_proxycommand` и остальные проверки внутренних машин ходят через `ProxyCommand` (`ssh -W %h:%p`) через бастион.

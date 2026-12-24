@@ -12,7 +12,7 @@
 
 ## Параметры ВМ
 
-Конфигурация задаётся в [compute.tfvars](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/environments/test/compute.tfvars) и подставляется в [main.tf](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/main.tf).
+Конфигурация задаётся в [compute.tfvars](../terraform/environments/test/compute.tfvars) и подставляется в [main.tf](../terraform/main.tf).
 
 | Параметр | Значение |
 |---|---|
@@ -48,7 +48,7 @@ SSH с бастиона (`10.10.30.11`) идёт напрямую внутри `
 
 ## Компоненты стека
 
-На хосте ставятся пакеты `docker.io`, `docker-compose-v2`, `curl`, `rsyslog`, `prometheus-node-exporter` и `openssl`. Остальное запускается через [compose.yaml](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/cloud-init/monitoring.yaml.tftpl#L632-L723) в `/opt/monitoring/compose.yaml`.
+На хосте ставятся пакеты `docker.io`, `docker-compose-v2`, `curl`, `rsyslog`, `prometheus-node-exporter` и `openssl`. Остальное запускается через [compose.yaml](../cloud-init/monitoring.yaml.tftpl#L632-L723) в `/opt/monitoring/compose.yaml`.
 
 | Сервис | Образ / пакет | Порты на хосте | Лимиты памяти | Ретеншн / данные |
 |---|---|---|---|---|
@@ -113,11 +113,11 @@ Grafana запускается от пользователя `472:472` с `GF_SE
 
 ### Автотест Terraform
 
-В [test_environment.tftest.hcl](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/terraform/tests/test_environment.tftest.hcl) есть отдельный прогон `monitoring_memory_settings` и проверки внутри `test_environment`. Они подтверждают лимиты памяти и `vm.swappiness`, загрузку дашборда 1860, защиту существующего `.env`, права `0400` на `snmp.yml`, наличие панелей UserGate, обработку уровней в Alloy и переменные фильтрации в Grafana.
+В [test_environment.tftest.hcl](../terraform/tests/test_environment.tftest.hcl) есть отдельный прогон `monitoring_memory_settings` и проверки внутри `test_environment`. Они подтверждают лимиты памяти и `vm.swappiness`, загрузку дашборда 1860, защиту существующего `.env`, права `0400` на `snmp.yml`, наличие панелей UserGate, обработку уровней в Alloy и переменные фильтрации в Grafana.
 
 ### Smoke-тесты (`tests/check.sh`)
 
-Когда `CHECK_MONITORING=1` (значение по умолчанию), [check.sh](file:///c:/Users/Михаил/PycharmProjects/top-it-pro-case-torvalds/tests/check.sh) ходит на `monitoring` через бастион и выполняет четыре проверки:
+Когда `CHECK_MONITORING=1` (значение по умолчанию), [check.sh](../tests/check.sh) ходит на `monitoring` через бастион и выполняет четыре проверки:
 
 - `check_monitoring_containers`: запущены контейнеры `victoriametrics`, `loki`, `alloy` и `grafana` (контейнер `snmp-exporter` в этот список сейчас не включён).
 - `check_monitoring_health`: отвечают `rsyslog` (UDP `514`), `node-exporter`, `VictoriaMetrics` (`/health`), `Loki` (`/ready`), `Alloy` (`/-/ready`) и `Grafana` (`/grafana/api/health`).
