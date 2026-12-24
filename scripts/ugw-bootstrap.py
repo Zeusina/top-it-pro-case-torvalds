@@ -609,7 +609,7 @@ def configure(api, config):
         api.ensure("nat", nat(**resolve_rule(spec, refs)))
     backend = api.ensure("backend", dict(name="iac-linuxdash-backend", description="Managed by bootstrap", address=app1, port=80))
     redirect_backend = api.ensure("backend", dict(name="iac-linuxdash-redirect", description="Managed by bootstrap", address=app1, port=8082))
-    whoami_backend = api.ensure("backend", dict(name="iac-whoami-backend", description="Managed by bootstrap", address=app2, port=8081))
+    whoami_backend = api.ensure("backend", dict(name="iac-whoami-backend", description="Managed by bootstrap", address=app2, port=8081, is_tproxy=True))
     grafana_backend = api.ensure("backend", dict(name="iac-grafana-backend", description="Managed by bootstrap", address=monitoring, port=3000))
     domain = os.getenv("DOMAIN", "")
     cert_dir = Path(__file__).resolve().parent.parent / "certs"
