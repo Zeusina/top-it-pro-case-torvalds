@@ -22,6 +22,13 @@ result = bootstrap.interfaces_by_mac(
     interfaces, "FA:16:3E:00:00:01", "fa:16:3e:00:00:02", ipaddress.IPv4Address("192.0.2.2")
 )
 assert [item["id"] for item in result] == ["p0", "p1", "p2"]
+assert bootstrap.interface_ipv4({"name": "port0", "ipv4": ["10.10.30.1/24"]}) == "10.10.30.1"
+try:
+    bootstrap.interface_ipv4({"name": "port0", "ipv4": []})
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("A missing interface address must stop bootstrap")
 try:
     bootstrap.interfaces_by_mac(interfaces, "missing", "fa:16:3e:00:00:02", ipaddress.IPv4Address("192.0.2.2"))
 except RuntimeError:
@@ -113,6 +120,16 @@ else:
 
 rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
+assert firewall_names.index("iac-proxy-linuxdash") < firewall_names.index("iac-deny-all")
+assert firewall_names.index("iac-proxy-grafana") < firewall_names.index("iac-deny-all")
+assert next(rule for rule in rules["firewall"] if rule["name"] == "iac-proxy-linuxdash") == {
+    "name": "iac-proxy-linuxdash", "src": ["$wan"], "dst": ["$dmz"], "services": ["$http"],
+    "src_ips": ["$ugw_dmz_addr"], "dst_ips": ["$app1_addr"],
+}
+assert next(rule for rule in rules["firewall"] if rule["name"] == "iac-proxy-grafana") == {
+    "name": "iac-proxy-grafana", "src": ["$wan"], "dst": ["$mgmt"], "services": ["$grafana"],
+    "src_ips": ["$ugw_mgmt_addr"], "dst_ips": ["$monitoring_addr"],
+}
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
 assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-snat"]
 assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https", "iac-root-https"]

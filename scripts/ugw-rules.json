@@ -8,6 +8,8 @@
     {"name": "iac-inbound-linuxdash", "src": ["$wan"], "dst": ["$dmz"], "services": ["$http"], "src_ips": "$admin_addresses", "dst_ips": ["$app1_addr"]},
     {"name": "iac-inbound-redirect", "src": ["$wan"], "dst": ["$dmz"], "services": ["$redirect"], "dst_ips": ["$app1_addr"]},
     {"name": "iac-inbound-grafana", "src": ["$wan"], "dst": ["$mgmt"], "services": ["$grafana"], "src_ips": "$admin_addresses", "dst_ips": ["$monitoring_addr"]},
+    {"name": "iac-proxy-linuxdash", "src": ["$wan"], "dst": ["$dmz"], "services": ["$http"], "src_ips": ["$ugw_dmz_addr"], "dst_ips": ["$app1_addr"]},
+    {"name": "iac-proxy-grafana", "src": ["$wan"], "dst": ["$mgmt"], "services": ["$grafana"], "src_ips": ["$ugw_mgmt_addr"], "dst_ips": ["$monitoring_addr"]},
     {"name": "iac-dmz-syslog", "src": ["$dmz"], "dst": ["$mgmt"], "services": ["$syslog"], "dst_ips": ["$monitoring_addr"]},
     {"name": "iac-siem-node-exporter", "src": ["$mgmt"], "dst": ["$dmz"], "services": ["$node_exporter"], "src_ips": ["$monitoring_addr"], "dst_ips": ["$app1_addr", "$app2_addr"]},
     {"name": "iac-siem-nginx-exporter", "src": ["$mgmt"], "dst": ["$dmz"], "services": ["$nginx_exporter"], "src_ips": ["$monitoring_addr"], "dst_ips": ["$app1_addr"]},
