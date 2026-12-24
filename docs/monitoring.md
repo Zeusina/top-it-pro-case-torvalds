@@ -81,6 +81,49 @@ VictoriaMetrics читает `/opt/monitoring/victoriametrics/scrape.yml` (`scra
 
 Системные логи самой `monitoring` пишутся в `journald` (лимит `200M`, `7day`). Для Docker задан драйвер `json-file` с ротацией `10m` × `3` файла.
 
+### Сбор метрик и логов (`monitoring`)
+
+Это служебный поток без пользовательского запроса: данные собираются постоянно и затем читаются через Grafana
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A1 as app1
+    participant A2 as app2
+    participant U as ugw
+    participant FW as ugw: межсетевой экран
+    participant R as monitoring: rsyslog
+    participant AL as Alloy
+    participant L as Loki
+    participant VM as VictoriaMetrics
+    participant SE as snmp-exporter
+
+    par логи приложений
+        A1->>FW: syslog UDP 514, системные логи и логи nginx
+        A2->>FW: syslog UDP 514, системные логи
+        Note over FW: Правило iac-dmz-syslog пропускает DMZ в MGMT только на monitoring
+        FW->>R: сообщения
+    and логи шлюза
+        U->>R: экспорт журналов events, traffic, webaccess, UDP 514
+    end
+    R->>R: запись в /var/log/remote/IP-адрес.log
+    AL->>R: чтение файлов /var/log/remote/*.log
+    AL->>L: отправка строк, job="syslog"
+
+    loop каждые 15 секунд
+        VM->>FW: scrape app1:9100, app1:9113, app2:9100
+        Note over FW: Правила iac-siem-node-exporter и iac-siem-nginx-exporter:<br/>источник только monitoring
+        FW->>A1: запрос метрик
+        FW->>A2: запрос метрик
+        A1-->>VM: метрики node и nginx
+        A2-->>VM: метрики node
+        VM->>SE: scrape /snmp
+        SE->>U: SNMPv3, authPriv
+        U-->>SE: показатели UGW
+        SE-->>VM: метрики usergate
+    end
+```
+
 ## Grafana и дашборды
 
 Grafana запускается от пользователя `472:472` с `GF_SERVER_ROOT_URL=https://<DOMAIN>/grafana/` и `GF_SERVER_SERVE_FROM_SUB_PATH=true`. Регистрация пользователей, аналитика и проверка обновлений отключены.
@@ -106,6 +149,43 @@ Grafana запускается от пользователя `472:472` с `GF_SE
 5. Перезапускаются `systemd-journald` и `ssh`, включаются `rsyslog` и `prometheus-node-exporter`.
 6. Цикл ожидания (до 30 попыток по 10 секунд) проверяет доступность `https://registry-1.docker.io/v2/`.
 7. Включается и перезапускается `docker`, пользователь `ops` добавляется в группу `docker`, после чего выполняется `docker compose -f /opt/monitoring/compose.yaml --env-file /opt/monitoring/.env up -d`.
+
+### Запрос администратора к Grafana (`monitoring`)
+
+Правило `iac-grafana-https` также ограничено списком `admin_ips`. Вход в саму Grafana защищён логином и паролем.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Администратор
+    participant RP as ugw: reverse proxy
+    participant FW as ugw: межсетевой экран
+    participant G as monitoring: Grafana, порт 3000
+    participant VM as VictoriaMetrics
+    participant L as Loki
+
+    A->>RP: GET https://DOMAIN/grafana/, TCP 443
+    alt адрес источника не входит в admin_ips
+        RP-->>A: отказ, правило iac-grafana-https не применяется
+    else адрес входит в admin_ips
+        Note over RP: Завершение TLS.<br/>Путь /grafana переписывается на monitoring/grafana
+        RP->>FW: HTTP к 10.10.30.12:3000, из WAN в MGMT
+        Note over FW: Правило iac-inbound-grafana: источник из admin_ips,<br/>цель monitoring, порт 3000
+        FW->>G: GET /grafana/
+        G-->>A: страница входа, пользователь admin
+        A->>G: открытие дашборда Lab Overview или Node Exporter Full
+        par метрики
+            G->>VM: PromQL, http://victoriametrics:8428
+            VM-->>G: временные ряды
+        and логи
+            G->>L: LogQL, http://loki:3100
+            L-->>G: строки журналов
+        end
+        G-->>FW: HTML и данные дашборда
+        FW-->>RP: ответ
+        RP-->>A: 200 OK по HTTPS
+    end
+```
 
 ## Проверка
 
