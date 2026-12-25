@@ -25,6 +25,7 @@ write_files:
         '"status":$status,"bytes":$body_bytes_sent,"rt":$request_time}';
       server {
         listen 80 default_server;
+        server_tokens off;
         absolute_redirect off;
         access_log /var/log/nginx/lab_access.json lab_json;
         error_log /var/log/nginx/lab_error.log warn;
@@ -41,8 +42,13 @@ write_files:
       }
       server {
         listen 8082;
+        server_tokens off;
         location = / { return 301 https://$host/whoami$is_args$args; }
         location = /__ugw_https_root/ { return 301 https://$host/whoami$is_args$args; }
+        location = /__ugw_https_root/dash { return 403; }
+        location ^~ /__ugw_https_root/dash/ { return 403; }
+        location = /__ugw_https_root/grafana { return 403; }
+        location ^~ /__ugw_https_root/grafana/ { return 403; }
         location ^~ /__ugw_https_root/ { return 404; }
         location / { return 301 https://$host$request_uri; }
       }
@@ -51,6 +57,7 @@ write_files:
     content: |
       server {
         listen 127.0.0.1:8083;
+        server_tokens off;
         location /stub_status {
           stub_status;
           allow  127.0.0.1;

@@ -75,7 +75,7 @@ flowchart LR
     subgraph UGW["«component» ugw: UserGate NGFW"]
         direction TB
         RP["Reverse proxy<br/>TLS-сертификат домена, backend-профили"]
-        FW["Межсетевой экран<br/>зоны Untrusted, DMZ, Management"]
+        FW["Межсетевой экран<br/>зоны WAN, DMZ, Management"]
         NAT["NAT<br/>DNAT :2222 на bastion, SNAT наружу"]
         LOGX["Экспорт журналов<br/>syslog UDP 514"]
         SNMPA["SNMPv3-агент"]

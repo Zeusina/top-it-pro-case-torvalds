@@ -22,6 +22,13 @@ result = bootstrap.interfaces_by_mac(
     interfaces, "FA:16:3E:00:00:01", "fa:16:3e:00:00:02", ipaddress.IPv4Address("192.0.2.2")
 )
 assert [item["id"] for item in result] == ["p0", "p1", "p2"]
+assert bootstrap.interface_ipv4({"name": "port0", "ipv4": ["10.10.30.1/24"]}) == "10.10.30.1"
+try:
+    bootstrap.interface_ipv4({"name": "port0", "ipv4": []})
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("A missing interface address must stop bootstrap")
 try:
     bootstrap.interfaces_by_mac(interfaces, "missing", "fa:16:3e:00:00:02", ipaddress.IPv4Address("192.0.2.2"))
 except RuntimeError:
@@ -31,6 +38,35 @@ else:
 
 assert bootstrap.matches({"name": "rule", "enabled": True, "extra": 1}, {"name": "rule", "enabled": True})
 assert not bootstrap.matches({"name": "rule", "enabled": False}, {"name": "rule", "enabled": True})
+
+
+class ZoneAPI:
+    def __init__(self, names):
+        self.zones = [{"id": i + 1, "name": name, "services_access": [{"service_id": 34, "enabled": True}]}
+                      for i, name in enumerate(names)]
+        self.updates = 0
+
+    def call(self, method, *args):
+        if method == "v1.netmanager.zones.list":
+            return [dict(zone) for zone in self.zones]
+        assert method == "v1.netmanager.zone.update"
+        zone_id, changes = args
+        next(zone for zone in self.zones if zone["id"] == zone_id).update(changes)
+        self.updates += 1
+
+
+zones = ZoneAPI(["Trusted", "Untrusted"])
+assert bootstrap.ensure_wan_zone(zones)["id"] == 2
+assert bootstrap.ensure_wan_zone(zones)["name"] == "WAN"
+assert zones.updates == 1
+for names in (["Trusted"], ["Untrusted", "WAN"], ["Untrusted", "Untrusted"]):
+    zones = ZoneAPI(names)
+    try:
+        bootstrap.ensure_wan_zone(zones)
+    except RuntimeError:
+        assert zones.updates == 0
+    else:
+        raise AssertionError("Ambiguous WAN zone must stop bootstrap")
 
 tree = ast.parse((Path(__file__).resolve().parents[1] / "scripts" / "ugw-bootstrap.py").read_text())
 whoami_profile = next(
@@ -113,6 +149,16 @@ else:
 
 rules = bootstrap.load_rules()
 firewall_names = [rule["name"] for rule in rules["firewall"]]
+assert firewall_names.index("iac-proxy-linuxdash") < firewall_names.index("iac-deny-all")
+assert firewall_names.index("iac-proxy-grafana") < firewall_names.index("iac-deny-all")
+assert next(rule for rule in rules["firewall"] if rule["name"] == "iac-proxy-linuxdash") == {
+    "name": "iac-proxy-linuxdash", "src": ["$wan"], "dst": ["$dmz"], "services": ["$http"],
+    "src_ips": ["$ugw_dmz_addr"], "dst_ips": ["$app1_addr"],
+}
+assert next(rule for rule in rules["firewall"] if rule["name"] == "iac-proxy-grafana") == {
+    "name": "iac-proxy-grafana", "src": ["$wan"], "dst": ["$mgmt"], "services": ["$grafana"],
+    "src_ips": ["$ugw_mgmt_addr"], "dst_ips": ["$monitoring_addr"],
+}
 assert firewall_names[-4:] == ["iac-siem-node-exporter", "iac-siem-nginx-exporter", "iac-deny-dmz-mgmt", "iac-deny-all"]
 assert [rule["name"] for rule in rules["nat"]] == ["iac-dnat-bastion", "iac-snat"]
 assert [rule["name"] for rule in rules["reverse"]] == ["iac-linuxdash", "iac-whoami-https", "iac-grafana-https", "iac-linuxdash-https", "iac-root-https"]
