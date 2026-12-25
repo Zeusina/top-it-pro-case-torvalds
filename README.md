@@ -1,6 +1,18 @@
 # Решение кейса №23 от команды "Торвальдс"
 
+### Документация
+
+- [Terraform и развёртывание](docs/terraform.md)
+- [Инициализация UserGate](docs/ugw_init.md)
+- [app1 и Linux-dash](docs/app1.md)
+- [app2 и whoami](docs/app2.md)
+- [Бастион](docs/bastion.md)
+- [Мониторинг](docs/monitoring.md)
+- [Проверка стенда](docs/check.sh.md)
+
 ### Terraform: тестовое окружение
+
+Архитектура, модули и переменные описаны в [документации Terraform](docs/terraform.md).
 
 Перед первым запуском подготовьте локальные секреты (оба файла добавлены в корневой `.gitignore` и в Git не попадают):
 
@@ -65,6 +77,8 @@ terraform apply -var-file=environments/test/networks.tfvars -var-file=environmen
 
 #### Cloud-init
 
+Подробнее о настройке машин: [app1](docs/app1.md), [app2](docs/app2.md) и [bastion](docs/bastion.md).
+
 Для каждой VM можно задать `user_data` прямо в `.tfvars` или указать шаблон со строковыми переменными. В `environments/test/compute.tfvars` уже есть примеры для `app1` и `app2`:
 
 Все машины создаются после завершения `terraform_data.ugw_bootstrap`, когда NAT и правила на шлюзе уже настроены.
@@ -96,11 +110,8 @@ hostname: ${jsonencode(hostname)}
 
 #### Секреты
 
-Файлы `.tfvars` в `.gitignore` защищены только от случайного коммита. Секреты, переданные в `user_data` или `user_data_template.vars`, могут быть доступны в планах и данных VM. `sensitive = true` скрывает значение в обычном выводе Terraform. Маска `*.secret.tfvars` в `.gitignore` не делает cloud-init безопасным каналом для секретов.
 
-Правильная схема для секретов приложения: внешнее хранилище, откуда VM забирает их после старта по собственной идентичности, а Terraform передаёт только адрес и ID секрета. В этом проекте такое хранилище пока не настроено.
-
-Шаблон `cloud-init/ugw.yaml.tftpl` подключён к UGW. До запуска Terraform заполните все поля `ugw_init` в `terraform/secrets.auto.tfvars` (непустыми однострочными строками; на другой машине создайте файл из `terraform/secrets.auto.tfvars.example`). Изначально все три интерфейса попадают в зону Trusted: MGMT и DMZ получают адреса по DHCP, а WAN получает статический адрес и шлюз публичного порта Selectel, где включён XML-RPC через HTTPS (TCP 4443, UserGate NGFW 7.3.3+). DHCP на MGMT и DMZ иногда добавляет внутренний шлюз по умолчанию, поэтому после старта проверьте, что маршрут по умолчанию смотрит в WAN.
+Шаблон `cloud-init/ugw.yaml.tftpl` подключён к UGW. Порядок начальной настройки и bootstrap описан в [документации UserGate](docs/ugw_init.md). До запуска Terraform заполните все поля `ugw_init` в `terraform/secrets.auto.tfvars` (пример в `terraform/secrets.auto.tfvars.example`). Изначально все три интерфейса попадают в зону Trusted: MGMT и DMZ получают адреса по DHCP, а WAN получает статический адрес и шлюз публичного порта Selectel, где включён XML-RPC через HTTPS (TCP 4443, UserGate NGFW 7.3.3+).
 
 После создания UGW Terraform запускает `scripts/ugw-bootstrap.py` и ждёт его успеха перед созданием остальных VM. Скрипт через API UserGate 7.4.3 настраивает зоны, NAT, правила межсетевого экрана и reverse proxy. Правила и их порядок описаны в `scripts/ugw-rules.json`, а ссылки вроде `$wan`, `$app1_addr` и `$ssh` подставляются из `RULE_REFS` в `scripts/ugw-bootstrap.py`. Правка JSON перезапускает bootstrap при следующем `terraform apply`. Включённые правила, удалённые из конфига, сами не удаляются: их нужно выключить или убрать вручную до повторного запуска. Порядок существующих правил скрипт проверяет, но не меняет, поэтому при перестановке или вставке может потребоваться поправить его в самом UserGate.
 
@@ -110,11 +121,13 @@ hostname: ${jsonencode(hostname)}
 
 На внешнем домене UserGate публикует `/whoami` для всех, а `/dash/` и `/grafana/` только для `admin_ips`. Запросы к этим путям вне `admin_ips` попадают в общий fallback и получают `403` от nginx на `app1`, а не от самого UserGate, так как для фильтрации по путям нужен WAF а в нашей лицензии его нет. Linux-dash дополнительно закрыт Basic Auth (`dash_username` и `dash_password` в `terraform/secrets.auto.tfvars`).
 
-Сертификат Let's Encrypt для `topit-torvalds.dynv6.net` выпущен на SIEM. Автопродления пока нет: стандартный таймер Certbot не пройдёт HTTP-01 без маршрута через UserGate. Перед истечением срока нужно заново открыть HTTP-01, продлить сертификат, положить оба PEM-файла в `certs/` и прогнать bootstrap через Terraform.
+На данный момент сертификат выпускается вручную например через Let's Encrypt, после этого нужно поместить файлы сертификата в `certs/`.
 
 Параметр `CLOSE_WAN_API` в `scripts/ugw-bootstrap.py` по умолчанию выключен. Прежде чем включать его, проверьте, что сможете запускать скрипт через MGMT. MAC-адреса MGMT и DMZ фиксированы: до запуска убедитесь, что MAC WAN больше обоих (смена MAC пересоздаёт сетевые порты). Для транзитного трафика на маршрутизирующих портах UGW в MGMT и DMZ разрешены исходные адреса `0.0.0.0/0` через allowed address pairs; port security и security groups остаются включены. Внешние security groups настраиваются отдельно. Помните, что открытый API на WAN повышает риск атак, поэтому ограничивайте доступ доверенными IP.
 
 ### Мониторинг и сбор логов (`monitoring`)
+
+Настройка стека и диагностика описаны в [документации мониторинга](docs/monitoring.md).
 
 VM `monitoring` (hostname `monitoring`, IP `10.10.30.12`, сеть `MGMT`) настраивается шаблоном `cloud-init/monitoring.yaml.tftpl` и поднимает стек наблюдаемости. Grafana слушает и на MGMT-адресе, остальные веб-порты привязаны к `127.0.0.1`:
 
@@ -138,19 +151,19 @@ VM `monitoring` (hostname `monitoring`, IP `10.10.30.12`, сеть `MGMT`) на�
 
 #### Доступ к Grafana
 
-На внешнем домене Grafana открывается по `/grafana/` только с адресов из `admin_ips` и просит собственный логин. Для локального доступа можно пробросить SSH-туннель:
+На внешнем домене Grafana открывается по `/grafana/` только с адресов из `admin_ips` и просит собственный логин. Для локального доступа можно пробросить SSH-туннель(также доступен только с `admin_ips`):
 
 ```bash
 ssh -J ops@<UGW_PUBLIC_IP>:2222 -L 3000:127.0.0.1:3000 ops@10.10.30.12
 ```
 
-Логин: `admin`. Начальный пароль задаётся в `grafana_admin_password` в `terraform/secrets.auto.tfvars` и передаётся в user-data; base64 не защищает его от чтения. Значение применяется только при первом создании администратора Grafana; существующий `/opt/monitoring/.env` и пароль в базе не перезаписываются. На уже поднятом стенде либо храните в переменной текущий пароль, либо меняйте его прямо в Grafana. Посмотреть ранее созданный пароль можно на `monitoring`:
+Логин: `admin`. Начальный пароль задаётся в `grafana_admin_password` в `terraform/secrets.auto.tfvars` и передаётся в user-data, поэтому теоретически возможно его считывание. Значение применяется только при первом создании администратора Grafana, так как существующий `/opt/monitoring/.env` и пароль в базе не перезаписываются. На поднятом стенде пароль grafana можно поменять через ее интерфейс. Посмотреть ранее созданный пароль можно на `monitoring`:
 
 ```bash
 sudo cat /opt/monitoring/.env
 ```
 
-При первой настройке cloud-init скачивает актуальный JSON дашборда [Node Exporter Full (ID 1860)](https://grafana.com/grafana/dashboards/1860-node-exporter-full/) с Grafana.com и привязывает его к VictoriaMetrics. Для этого SIEM нужен исходящий HTTPS; дальше дашборд сам не обновляется.
+При первой настройке cloud-init скачивает актуальный JSON дашборда [Node Exporter Full (ID 1860)](https://grafana.com/grafana/dashboards/1860-node-exporter-full/) с Grafana.com и привязывает его к VictoriaMetrics.
 
 Конфиги и данные стека лежат в `/opt/monitoring/` (`compose.yaml`, `victoriametrics/`, `loki/`, `alloy/`, `grafana/`, `data/`), принятые syslog-файлы в `/var/log/remote/`.
 

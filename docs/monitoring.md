@@ -83,7 +83,7 @@ VictoriaMetrics читает `/opt/monitoring/victoriametrics/scrape.yml` (`scra
 
 ### Сбор метрик и логов (`monitoring`)
 
-Это служебный поток без пользовательского запроса: данные собираются постоянно и затем читаются через Grafana
+Это служебный поток без пользовательского запроса: данные собираются постоянно и затем читаются через Grafana.
 
 ```mermaid
 sequenceDiagram
