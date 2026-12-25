@@ -23,7 +23,7 @@ unset OS_CLIENT_CONFIG_FILE
 cd ..
 ```
 
-Если порт уже существует, **не делайте первый `apply` до импорта**. Остановите другие запуски Terraform по обоим state и снимите резервные копии в защищённое место (в state могут быть секреты). Старый локальный state сначала перенесите в S3 через `terraform init`. Выберите workspace `test` в обоих каталогах и узнайте ID порта из `terraform/`:
+Если порт уже существует, **не делайте первый `apply` до импорта**. Остановите другие запуски Terraform по обоим state и снимите резервные копии в защищённое место. Старый локальный state сначала перенесите в S3 через `terraform init`. Выберите workspace `test` в обоих каталогах и узнайте ID порта из `terraform/`:
 
 ```bash
 terraform state show selectel_vpc_public_port_v1.router_wan
@@ -92,11 +92,11 @@ hostname: ${jsonencode(hostname)}
 # ...остальные настройки app1
 ```
 
-Указывайте либо `user_data`, либо `user_data_template`. Файл шаблона должен существовать до запуска Terraform, а образ VM должен поддерживать cloud-init. Правки user-data могут пересоздать VM, и секреты туда класть не стоит (они попадают в Terraform state). Тип `vars` сейчас `map(string)`, так что значения передавайте строками. Для `bastion` список `app_ips` задаётся отдельно в `user_data_template` в `environments/test/compute.tfvars` (включая `app1`, `app2` и `monitoring`), при смене адресов обновляйте его вручную.
+Указывайте либо `user_data`, либо `user_data_template`. Файл шаблона должен существовать до запуска Terraform, а образ VM должен поддерживать cloud-init. Правки user-data могут пересоздать VM, а переданные в него секреты доступны в данных VM. Тип `vars` сейчас `map(string)`, так что значения передавайте строками. Для `bastion` список `app_ips` задаётся отдельно в `user_data_template` в `environments/test/compute.tfvars` (включая `app1`, `app2` и `monitoring`), при смене адресов обновляйте его вручную.
 
 #### Секреты
 
-Файлы `.tfvars` в `.gitignore` спасают только от случайного коммита. Если передать секрет в `user_data` или `user_data_template.vars`, он осядет в state, планах и метаданных VM. `sensitive = true` прячет значение в выводе, но из state не убирает. Маска `*.secret.tfvars` в `.gitignore` добавлена по той же причине, а не как безопасный канал для cloud-init.
+Файлы `.tfvars` в `.gitignore` защищены только от случайного коммита. Секреты, переданные в `user_data` или `user_data_template.vars`, могут быть доступны в планах и данных VM. `sensitive = true` скрывает значение в обычном выводе Terraform. Маска `*.secret.tfvars` в `.gitignore` не делает cloud-init безопасным каналом для секретов.
 
 Правильная схема для секретов приложения: внешнее хранилище, откуда VM забирает их после старта по собственной идентичности, а Terraform передаёт только адрес и ID секрета. В этом проекте такое хранилище пока не настроено.
 
@@ -134,7 +134,7 @@ VM `monitoring` (hostname `monitoring`, IP `10.10.30.12`, сеть `MGMT`) на�
 - **`monitoring` (`10.10.30.12`)**: `prometheus-node-exporter` (`host.docker.internal:9100`) и самомониторинг VictoriaMetrics (`127.0.0.1:8428`).
 - **`ugw`**: SNMPv3 (SHA/AES) опрашивается с SIEM через `snmp-exporter`; CPU, RAM и заполнение диска журналов выводятся в `Lab Overview`. Адрес UGW берётся из шлюза подсети `mgmt`. Bootstrap настраивает экспорт журналов событий, трафика и веб-доступа по UDP syslog на SIEM; Loki читает `/var/log/remote/<адрес UGW>.log`.
 
-Задайте `ugw_snmp_auth_password` и `ugw_snmp_priv_password` в `terraform/secrets.auto.tfvars`. Bootstrap включает SNMP только в зоне Management и ограничивает доступ адресом SIEM (текущий список разрешённых SNMP-адресов этой зоны будет перезаписан). Учтите, что SNMP-креды попадут в state, планы, user-data и файл `snmp.yml` на SIEM. Syslog поверх UDP не шифруется и может терять сообщения. На существующем стенде сначала проверьте план (правка cloud-init может пересоздать `monitoring`), а после применения проверьте `up{job="ugw"}` и появление журнала UGW в Loki. Совместимость SNMP и API экспорта с конкретной версией UGW стоит перепроверить на стенде.
+Задайте `ugw_snmp_auth_password` и `ugw_snmp_priv_password` в `terraform/secrets.auto.tfvars`. Bootstrap включает SNMP только в зоне Management и ограничивает доступ адресом SIEM (текущий список разрешённых SNMP-адресов этой зоны будет перезаписан). Учтите, что SNMP-креды могут быть доступны в планах, user-data и файле `snmp.yml` на SIEM. Syslog поверх UDP не шифруется и может терять сообщения. На существующем стенде сначала проверьте план (правка cloud-init может пересоздать `monitoring`), а после применения проверьте `up{job="ugw"}` и появление журнала UGW в Loki. Совместимость SNMP и API экспорта с конкретной версией UGW стоит перепроверить на стенде.
 
 #### Доступ к Grafana
 
@@ -144,7 +144,7 @@ VM `monitoring` (hostname `monitoring`, IP `10.10.30.12`, сеть `MGMT`) на�
 ssh -J ops@<UGW_PUBLIC_IP>:2222 -L 3000:127.0.0.1:3000 ops@10.10.30.12
 ```
 
-Логин: `admin`. Начальный пароль задаётся в `grafana_admin_password` в `terraform/secrets.auto.tfvars` (попадёт в state и user-data, base64 от чтения не защищает). Значение применяется только при первом создании администратора Grafana; существующий `/opt/monitoring/.env` и пароль в базе не перезаписываются. На уже поднятом стенде либо храните в переменной текущий пароль, либо меняйте его прямо в Grafana. Посмотреть ранее созданный пароль можно на `monitoring`:
+Логин: `admin`. Начальный пароль задаётся в `grafana_admin_password` в `terraform/secrets.auto.tfvars` и передаётся в user-data; base64 не защищает его от чтения. Значение применяется только при первом создании администратора Grafana; существующий `/opt/monitoring/.env` и пароль в базе не перезаписываются. На уже поднятом стенде либо храните в переменной текущий пароль, либо меняйте его прямо в Grafana. Посмотреть ранее созданный пароль можно на `monitoring`:
 
 ```bash
 sudo cat /opt/monitoring/.env
